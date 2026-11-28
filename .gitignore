@@ -19,6 +19,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+.venv/
 
 # Pytest
 .pytest_cache/
@@ -50,10 +51,13 @@ Thumbs.db
 *.sqlite
 *.sqlite3
 
-
+# Project-specific tooling
 /.claude
 /agents
 /references
 /skills
 /templates
 /scripts
+
+# Local uv configuration
+uv.toml
