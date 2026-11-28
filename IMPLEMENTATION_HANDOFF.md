@@ -238,3 +238,58 @@ The discovery catalog, metadata parser, diagnostics, cache, project selections, 
 ### Verification
 
 These changes have not yet been tested or run. Database migrations have not been applied. Verify them during the consolidated final integration and repair stage.
+
+
+## 12. Slice 3 implementation progress
+
+### Read-only catalog discovery
+
+Implemented, pending consolidated verification:
+
+- `backend/app/services/discovery_service.py`
+  - Scans only canonical `agents/*.md` and `skills/**/SKILL.md`.
+  - Excludes `.claude/` adapters and symlinks.
+  - Extracts agent titles and level-two Markdown sections.
+  - Reads skill YAML frontmatter with PyYAML.
+  - Uses path-derived IDs rather than display-name-derived IDs.
+  - Groups skills by their numbered top-level domain directory.
+  - Includes empty skill domains.
+  - Reports unreadable or malformed definitions without stopping sibling discovery.
+  - Provides an in-memory catalog cache.
+  - Computes a deterministic SHA-256 catalog revision from canonical file paths and contents.
+  - Reports the toolkit Git commit separately from the catalog revision.
+
+- `backend/app/schemas/catalog.py`
+  - Defines list, detail, domain, and diagnostic response schemas.
+
+- `backend/app/api/catalog.py`
+  - Adds authenticated read-only discovery endpoints.
+
+- `backend/app/main.py`
+  - Registers the catalog router.
+
+- `backend/app/services/library_service.py`
+  - Invalidates the catalog cache after successful initial clone and explicit sync.
+
+### Discovery endpoints
+
+- `GET /api/agents`
+- `GET /api/agents/{agent_id}`
+- `GET /api/skills`
+- `GET /api/skills/domains`
+- `GET /api/skills/{skill_id}`
+- `GET /api/catalog/diagnostics`
+
+Skill list endpoint accepts an optional `domain` query parameter.
+
+### Identifier convention
+
+Agent IDs are paths relative to the canonical `agents/` directory without the `.md` suffix.
+
+Skill IDs are paths relative to the canonical `skills/` directory, using the directory containing `SKILL.md`.
+
+These IDs are path-derived. Renaming a canonical directory or agent file changes its ID. Do not silently convert them to display-name slugs.
+
+### Verification
+
+Implementation only; no discovery tests, API checks, or runtime checks have been run. Verify during the consolidated final integration stage.
