@@ -61,3 +61,5 @@ Thumbs.db
 
 # Local uv configuration
 uv.toml
+
+node_modules/
