@@ -28,6 +28,7 @@ export default function App() {
   const [folderName, setFolderName] = useState("personal-agent-toolkit");
   const [cloneState, setCloneState] = useState("idle");
   const [progress, setProgress] = useState(0);
+  const [cloneStatusText, setCloneStatusText] = useState("Preparing clone job…");
   const [errorText, setErrorText] = useState("The destination folder already exists.");
   const [mobileNav, setMobileNav] = useState(false);
   const [notice, setNotice] = useState("");
@@ -76,38 +77,73 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (cloneState !== "running" || !cloneJobId) return;
+    if (cloneState !== "running" || cloneJobId === null || cloneJobId === undefined || cloneJobId === "") return;
+
     let cancelled = false;
+    let timeoutId;
+
     const poll = async () => {
       try {
-        const result = await api.cloneJob(cloneJobId);
+        const result = await api.cloneProgress(cloneJobId);
         if (cancelled) return;
+
         const job = result?.job || result?.data || result;
-        const value = Number(job?.progress ?? job?.percentage ?? job?.percent_complete ?? job?.progress_percentage ?? 0);
-        setProgress(Math.max(0, Math.min(100, value)));
-        const status = String(job?.status || job?.state || "").toLowerCase();
+        const value = Number(
+          job?.progress ?? job?.percentage ?? job?.percent_complete ?? job?.progress_percentage ?? 0
+        );
+        setProgress(Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0);
+
+        const status = String(job?.status || job?.state || "running").toLowerCase();
+        const detail = job?.current_step || job?.stage || job?.message;
+        setCloneStatusText(detail || (status === "running" ? "Cloning repository…" : `Clone status: ${status}`));
+
         if (["completed", "complete", "success", "succeeded"].includes(status)) {
           setProgress(100);
-          setCloneState("success");
-          setPage("success");
-          const latestProjects = await api.projects();
-          setProjects(unwrapList(latestProjects, ["projects", "items", "data"]));
-        } else if (["failed", "error", "cancelled", "canceled"].includes(status)) {
+          setCloneStatusText("Clone completed successfully.");
+
+          try {
+            // The backend registers the project during cloning. Only refresh
+            // the project list here; never POST /api/projects from the frontend.
+            const latestProjects = await api.projects();
+            if (!cancelled) {
+              setProjects(unwrapList(latestProjects, ["projects", "items", "data"]));
+            }
+          } catch (refreshError) {
+            if (!cancelled) {
+              setNotice(`Clone completed, but the project list could not refresh: ${refreshError.message}`);
+            }
+          }
+
+          if (!cancelled) {
+            setCloneState("success");
+            setPage("success");
+          }
+          return;
+        }
+
+        if (["failed", "error", "cancelled", "canceled"].includes(status)) {
           setErrorText(job?.error || job?.message || "The repository could not be cloned.");
           setCloneState("error");
           setPage("error");
+          return;
         }
       } catch (error) {
         if (!cancelled) {
-          setErrorText(error.message);
+          setErrorText(error.message || "Unable to retrieve cloning progress.");
           setCloneState("error");
           setPage("error");
+          return;
         }
       }
+
+      if (!cancelled) timeoutId = window.setTimeout(poll, 1200);
     };
+
     poll();
-    const timer = setInterval(poll, 1200);
-    return () => { cancelled = true; clearInterval(timer); };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
   }, [cloneState, cloneJobId]);
 
   const filteredRepos = useMemo(() => repos.filter(repo => {
@@ -117,31 +153,48 @@ export default function App() {
   }), [repos, filter, query]);
 
   const startClone = async () => {
+    if (!selected) {
+      setErrorText("Select a GitHub repository before starting a clone.");
+      setCloneState("error");
+      setPage("error");
+      return;
+    }
     if (!destination.trim() || !folderName.trim()) {
       setErrorText("Choose a destination and folder name before cloning.");
       setCloneState("error");
       setPage("error");
       return;
     }
+
     try {
       setApiError("");
+      setErrorText("");
       setProgress(0);
+      setCloneStatusText("Submitting clone request…");
+      setCloneJobId(null);
       setCloneState("running");
       setPage("progress");
-      const result = await api.clone({
+
+      const result = await api.triggerClone({
         repository_id: selected.id,
         repository_full_name: selected.full_name || `${selected.owner}/${selected.name}`,
         destination,
         folder_name: folderName
       });
       const job = result?.job || result?.data || result;
-      const jobId = job?.job_id ?? job?.id;
-      if (!jobId) throw new Error("Clone endpoint response did not include job_id or id.");
+      const jobId = job?.job_id;
+      if (jobId === undefined || jobId === null || jobId === "") {
+        throw new Error("The clone trigger response did not include job_id.");
+      }
+
       setCloneJobId(jobId);
-      const initialProgress = Number(job?.progress ?? job?.percentage ?? job?.progress_percentage ?? 0);
-      setProgress(Math.max(0, Math.min(100, initialProgress)));
+      const initialProgress = Number(
+        job?.progress ?? job?.percentage ?? job?.progress_percentage ?? 0
+      );
+      setProgress(Number.isFinite(initialProgress) ? Math.max(0, Math.min(100, initialProgress)) : 0);
+      setCloneStatusText(job?.message || job?.status || "Clone job started. Waiting for progress updates…");
     } catch (error) {
-      setErrorText(error.message);
+      setErrorText(error.message || "Unable to start the clone job.");
       setCloneState("error");
       setPage("error");
     }
@@ -261,7 +314,7 @@ export default function App() {
           <div className="progress-card">
             <div className="progress-title"><div className="repo-icon"><FolderGit2 size={18}/></div><strong>{selected.name}</strong><span className="state-badge running"><span className="pulse-dot"/>In progress</span></div>
             <div className="progress-track"><span style={{width: `${progress}%`}}/></div>
-            <div className="progress-caption"><span>{progress < 60 ? "Downloading repository…" : progress < 100 ? "Finalizing project…" : "Completed"}</span><strong>{progress}%</strong></div>
+            <div className="progress-caption"><span>{cloneStatusText || (progress < 60 ? "Downloading repository…" : progress < 100 ? "Finalizing project…" : "Completed")}</span><strong>{progress}%</strong></div>
             <div className="step-list">{steps.map((s,i) => {
               const done = progress >= [0,20,100,100][i] && (i < 2 || progress === 100);
               const active = (i === 2 && progress < 100 && progress >= 20) || (i === 3 && progress === 100);
@@ -285,7 +338,7 @@ export default function App() {
           <div className="result-icon failed"><X size={31}/></div><div className="eyebrow">REPOSITORY SETUP</div><h1>Cloning failed</h1><p className="muted">{errorText}</p>
           <div className="result-path"><Folder size={18}/><div><strong>Destination path</strong><span>{destination}\\{folderName}</span></div></div>
           <button className="primary-button full" onClick={() => {setFolderName(`${selected.name}-2`);setPage("clone");}}>Choose another folder</button>
-          <button className="secondary-button full" onClick={startClone}><RefreshCw size={15}/> Retry</button>
+          <button className="secondary-button full" onClick={startClone}><RefreshCw size={15}/> Retry cloning</button>
         </div>}
 
         {page === "project-details" && <div className="narrow-page">

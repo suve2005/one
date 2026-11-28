@@ -5,10 +5,10 @@ export const API_ENDPOINTS = {
   githubCallback: "/api/auth/github/callback",
   githubMe: "/api/github/me",
   githubRepositories: "/api/github/repositories",
-  cloneProject: "/api/projects/clone",
+  triggerClone: "/api/clone/trigger",
   projects: "/api/projects",
   project: (id) => `/api/projects/${encodeURIComponent(id)}`,
-  cloneJob: (id) => `/api/clone/jobs/${encodeURIComponent(id)}`,
+  cloneProgress: (id) => `/api/clone/progress/${encodeURIComponent(id)}`,
   githubConnection: "/api/github/connection"
 };
 
@@ -49,13 +49,13 @@ export const api = {
   me: () => request(API_ENDPOINTS.githubMe),
   repositories: () => request(API_ENDPOINTS.githubRepositories),
   disconnect: () => request(API_ENDPOINTS.githubConnection, { method: "DELETE" }),
-  clone: (payload) => request(API_ENDPOINTS.cloneProject, {
+  triggerClone: (payload) => request(API_ENDPOINTS.triggerClone, {
     method: "POST",
     body: JSON.stringify(payload)
   }),
   projects: () => request(API_ENDPOINTS.projects),
   project: (id) => request(API_ENDPOINTS.project(id)),
-  cloneJob: (id) => request(API_ENDPOINTS.cloneJob(id))
+  cloneProgress: (id) => request(API_ENDPOINTS.cloneProgress(id))
 };
 
 export function unwrapList(data, keys = []) {
