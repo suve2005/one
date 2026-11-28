@@ -1,5 +1,6 @@
 """GitHub API endpoints for repository operations."""
 
+import logging
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,6 +21,8 @@ from app.services.credential_store import (
 )
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 def _get_user_github_token(user: User) -> str:
     """Retrieve the connected user's GitHub token."""
@@ -154,3 +157,40 @@ async def test_github_connection(
             status_code=401,
             detail="GitHub connection test failed",
         )
+
+@router.delete("/connection", status_code=204)
+def disconnect_github_connection(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Disconnect GitHub without deleting the local user or their projects."""
+
+    connection = current_user.github_connection
+
+    if connection is None:
+        return Response(status_code=204)
+
+    credential_ref = connection.credential_ref
+    connection_id = str(connection.id)
+
+    db.delete(connection)
+
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to disconnect the GitHub account",
+        ) from exc
+
+    try:
+        delete_github_token(credential_ref)
+    except Exception:
+        logger.exception(
+            "GitHub connection %s was disconnected, but its stored credential "
+            "could not be removed",
+            connection_id,
+        )
+
+    return Response(status_code=204)

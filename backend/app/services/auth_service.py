@@ -5,6 +5,7 @@ import hashlib
 import json
 import base64
 import hmac
+import time
 from datetime import datetime, timezone
 from typing import Optional, Tuple
 from urllib.parse import urlencode
@@ -176,54 +177,85 @@ class AuthService:
             self.db.rollback()
             raise
 
-    def create_token(self, user_id: int, github_id: int = None) -> Token:
-        """Create a JWT token for the user."""
-        # For simplicity, using a basic token structure
-        # In production, use proper JWT with PyJWT
-        payload = {"user_id": str(user_id), "github_id": github_id}
-        payload_b64 = base64.urlsafe_b64encode(
-            json.dumps(payload).encode()
-        ).decode()
+    def create_token(self, user_id: str, github_id: int = None) -> Token:
+        """Create a signed, time-limited application session token."""
 
-        # Create a simple signature
+        secret = settings.session_secret_key
+
+        if not secret or len(secret) < 32:
+            raise RuntimeError(
+                "SESSION_SECRET_KEY must be configured with at least 32 characters"
+            )
+
+        payload = {
+            "user_id": str(user_id),
+            "github_id": github_id,
+            "exp": int(time.time()) + (60 * 60 * 24),
+        }
+
+        payload_b64 = base64.urlsafe_b64encode(
+            json.dumps(payload, separators=(",", ":")).encode()
+        ).decode().rstrip("=")
+
         signature = hmac.new(
-            settings.db_password.encode(),  # Use DB password as secret
+            secret.encode(),
             payload_b64.encode(),
             hashlib.sha256,
-        ).hexdigest()[:21]
+        ).hexdigest()
 
-        token = f"{payload_b64}.{signature}"
-
-        return Token(access_token=token, token_type="bearer")
+        return Token(
+            access_token=f"{payload_b64}.{signature}",
+            token_type="bearer",
+        )
 
     def verify_token(self, token: str) -> Optional[TokenData]:
-        """Verify and decode a token."""
+        """Verify the session signature and expiration."""
+
         try:
+            secret = settings.session_secret_key
+
+            if not secret or len(secret) < 32:
+                return None
+
             parts = token.split(".")
+
             if len(parts) != 2:
                 return None
 
             payload_b64, signature = parts
 
-            # Verify signature
-            expected_sig = hmac.new(
-                settings.db_password.encode(),
+            expected_signature = hmac.new(
+                secret.encode(),
                 payload_b64.encode(),
                 hashlib.sha256,
-            ).hexdigest()[:21]
+            ).hexdigest()
 
-            if not hmac.compare_digest(signature, expected_sig):
+            if not hmac.compare_digest(signature, expected_signature):
                 return None
 
-            payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+            padded_payload = payload_b64 + "=" * (-len(payload_b64) % 4)
+
+            payload = json.loads(
+                base64.urlsafe_b64decode(padded_payload)
+            )
+
+            expires_at = payload.get("exp")
+
+            if not isinstance(expires_at, int) or expires_at <= int(time.time()):
+                return None
+
+            user_id = payload.get("user_id")
+
+            if not isinstance(user_id, str):
+                return None
 
             return TokenData(
-                user_id=payload.get("user_id"),
+                user_id=user_id,
                 github_id=payload.get("github_id"),
             )
+
         except Exception:
             return None
-
 
 def get_auth_service(db: Session = Depends(get_db)) -> AuthService:
     """Dependency provider for AuthService."""

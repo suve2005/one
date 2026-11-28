@@ -230,6 +230,17 @@ class LibraryService:
 
             self._inspect_checkout(LIBRARY_PATH)
 
+            working_tree = self._git(
+                ["status", "--porcelain", "--untracked-files=all"],
+                cwd=LIBRARY_PATH,
+            )
+
+            if working_tree:
+                raise LibraryOperationError(
+                    "Toolkit library contains local changes. "
+                    "Commit or back them up before synchronizing."
+                )
+
             temp_root, checkout, commit_hash = self._clone_temporary(
                 LIBRARY_PATH.parent
             )

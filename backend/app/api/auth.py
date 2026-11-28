@@ -85,35 +85,48 @@ def _validate_oauth_state(state: str) -> bool:
 
 def _sign_state(state: str) -> str:
     """Sign state parameter to prevent tampering."""
+    secret = settings.session_secret_key
+
+    if not secret or len(secret) < 32:
+        raise RuntimeError("SESSION_SECRET_KEY is not configured correctly")
+
     signature = hmac.new(
-        settings.db_password.encode(),
+        secret.encode(),
         state.encode(),
         hashlib.sha256,
-    ).hexdigest()[:21]
+    ).hexdigest()
+
     return f"{state}.{signature}"
 
 
 def _verify_signed_state(signed_state: str) -> Optional[str]:
     """Verify signed state and return the original state if valid."""
     try:
+        secret = settings.session_secret_key
+
+        if not secret or len(secret) < 32:
+            return None
+
         parts = signed_state.split(".")
+
         if len(parts) != 2:
             return None
 
         state, signature = parts
-        expected_sig = hmac.new(
-            settings.db_password.encode(),
+
+        expected_signature = hmac.new(
+            secret.encode(),
             state.encode(),
             hashlib.sha256,
-        ).hexdigest()[:21]
+        ).hexdigest()
 
-        if not hmac.compare_digest(signature, expected_sig):
+        if not hmac.compare_digest(signature, expected_signature):
             return None
 
         return state
+
     except Exception:
         return None
-
 
 @router.get("/github/login")
 async def github_login():
@@ -126,22 +139,35 @@ async def github_login():
     query["state"] = _sign_state(original_state)
     redirect_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
+    
 @router.get("/github-url", response_model=GitHubOAuthURL)
 async def get_github_oauth_url():
-    """
-    Get the GitHub OAuth URL for user authorization.
+    """Return an OAuth URL containing the signed state parameter."""
 
-    Returns:
-        GitHubOAuthURL with the authorization URL and signed state parameter
-    """
-    oauth_url, state = get_github_oauth_service().get_oauth_url(settings.github_redirect_uri)
+    oauth_url, original_state = get_github_oauth_service().get_oauth_url(
+        settings.github_redirect_uri
+    )
 
-    # Store state for later validation
-    _store_oauth_state(state)
+    _store_oauth_state(original_state)
 
-    # Return signed state (frontend will pass this back via cookie)
-    return GitHubOAuthURL(url=oauth_url, state=_sign_state(state))
+    signed_state = _sign_state(original_state)
 
+    parts = urlsplit(oauth_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query["state"] = signed_state
+
+    signed_oauth_url = urlunsplit((
+        parts.scheme,
+        parts.netloc,
+        parts.path,
+        urlencode(query),
+        parts.fragment,
+    ))
+
+    return GitHubOAuthURL(
+        url=signed_oauth_url,
+        state=signed_state,
+    )
 
 def get_github_oauth_service() -> AuthService:
     """Helper to get AuthService without DB dependency for OAuth flow."""
@@ -204,7 +230,7 @@ async def github_oauth_callback(
             key="access_token",
             value=token.access_token,
             httponly=True,
-            secure=settings.debug is False,
+            secure=settings.frontend_url.startswith("https://"),
             samesite="lax",
             max_age=60 * 60 * 24,
             path="/",

@@ -1,3 +1,5 @@
+## Status supersession notice - November 28, 2026
+
 # AI Engineering Workspace — Next Milestone Handoff
 
 **Product repository:** `https://github.com/suve2005/one`  
@@ -253,3 +255,12 @@ Explicitly deferred:
 ## 9. Next immediate action
 
 Create the separate product clone and branch. Then inspect its local diff/status and run a static comparison against the UUID Phase 1 migration before editing. The first code task is **Phase 1 ORM/auth/project compatibility**, not the discovery routes.
+
+
+## Status supersession notice — November 28, 2026
+
+This document records the original discovery-milestone planning baseline. Its proposed implementation sequence and statements that Phase 1 ORM/auth compatibility is still pending are historical, not current task instructions.
+
+For current implementation status, completed slices, API surface, security constraints and remaining verification work, consult the repository-root `IMPLEMENTATION_HANDOFF.md`.
+
+Do not repeat already implemented Phase 1, library, catalog, selection or validation work without first inspecting the current branch and working tree.

@@ -4,6 +4,8 @@ import base64
 import os
 import re
 import subprocess
+import shutil
+
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -210,6 +212,10 @@ def run_clone_job(job_id: UUID) -> None:
     db = SessionLocal()
     access_token = None
 
+    target_path = None
+    clone_started = False
+    clone_succeeded = False
+
     try:
         job = db.query(CloneJob).filter(CloneJob.id == job_id).first()
 
@@ -233,7 +239,8 @@ def run_clone_job(job_id: UUID) -> None:
             raise FileExistsError(
                 "The clone destination already exists"
             )
-
+        
+        clone_started = True
         job.status = "cloning"
         job.progress = 5
         job.current_step = "Cloning repository"
@@ -268,6 +275,8 @@ def run_clone_job(job_id: UUID) -> None:
         )
 
         if result.returncode == 0:
+            clone_succeeded = True
+
             job.status = "completed"
             job.progress = 100
             job.current_step = "Clone completed"
@@ -290,10 +299,15 @@ def run_clone_job(job_id: UUID) -> None:
             job.error_message = error_output[:2000]
             job.completed_at = datetime.now(timezone.utc)
 
+        if clone_started and not clone_succeeded and target_path.exists():
+            shutil.rmtree(target_path, ignore_errors=True)
         db.commit()
 
     except Exception as exc:
         db.rollback()
+
+        if clone_started and not clone_succeeded and target_path is not None:
+            shutil.rmtree(target_path, ignore_errors=True)
 
         job = db.query(CloneJob).filter(CloneJob.id == job_id).first()
 

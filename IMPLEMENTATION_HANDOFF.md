@@ -1,4 +1,4 @@
-
+## Current implementation status - November 28, 2026
 
 # AI Engineering Workspace — Implementation Handoff
 
@@ -409,3 +409,75 @@ Descriptions, Markdown prose, inferred relationships, and undeclared compatibili
 ### Verification status
 
 Implementation added, but runtime verification remains deferred until all feature slices are complete.
+
+
+# Current implementation status — November 28, 2026
+
+## Product repository
+
+- Repository: `suve2005/one`
+- Working branch: `phase2`
+- Toolkit repository: `suve2005/personal-agent-toolkit`
+- The toolkit remains a separate canonical repository. Do not vendor its source into this product.
+
+## Implemented backend slices
+
+The following implementation slices have been added to the `phase2` branch:
+
+1. Phase 1 UUID-based ORM, authentication, project and clone integration.
+2. Toolkit library initialization and explicit synchronization.
+3. Agent and skill catalog discovery and diagnostics.
+4. Project agent and skill selections with configuration versioning.
+5. Read-only project configuration validation.
+
+The implementation includes corresponding API routers, schemas, services, models and Alembic migrations.
+
+## Current API surface
+
+- Authentication: `/api/auth`
+- GitHub integration: `/api/github`
+- Projects: `/api/projects`
+- Clone operations: `/api/clone`
+- Toolkit library: `/api/library`
+- Agent and skill catalog: `/api/agents`, `/api/skills`
+- Project selections: `/api/projects/{project_id}/selections/agents` and `/api/projects/{project_id}/selections/skills`
+- Configuration validation: `/api/projects/{project_id}/configuration/validation`
+
+## Important implementation constraints
+
+- Use UUIDs for local users, projects and clone jobs in accordance with the Phase 1 schema.
+- Enforce authenticated project ownership in project-specific operations.
+- GitHub OAuth credentials belong in the operating-system credential store, not PostgreSQL or frontend storage.
+- The toolkit is cloned into the user's `.ai-workspace/library/personal-agent-toolkit` directory.
+- Never automatically pull the toolkit during application startup.
+- Toolkit synchronization is explicit and must preserve the last known-good checkout on failure.
+- Catalog discovery reads canonical `agents/` and `skills/` definitions only.
+- A selection row represents a selected item; do not introduce an `is_selected` flag.
+- Agent and skill selections are replaced independently.
+- Configuration validation must not mutate saved selections.
+- Never infer dependencies or compatibility from Markdown prose.
+- Do not execute agents or skills, install templates, generate project files, or implement frontend functionality as part of this backend milestone.
+
+## Security notes
+
+- Application session tokens use a dedicated `SESSION_SECRET_KEY`, not the database password.
+- Session tokens have a 24-hour expiration.
+- Never commit `.env`, GitHub credentials, or the session signing secret.
+- OAuth state must be signed and validated as a one-time value.
+
+## Verification status
+
+Feature implementation and static integration repairs are in progress.
+
+Do not claim the complete implementation is verified until the consolidated verification pass has been completed.
+
+The remaining work is:
+
+1. Complete the static integration audit.
+2. Inspect the complete Git diff and migration chain.
+3. Run focused backend tests.
+4. Verify application startup and API behavior.
+5. Verify migrations against the intended database only after inspecting its current revision and schema.
+6. Update this section with actual verification results.
+
+Do not repeat completed feature slices or overwrite unrelated work.

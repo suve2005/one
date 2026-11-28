@@ -2,7 +2,6 @@
 
 import keyring
 
-
 SERVICE_NAME = "one.github"
 REFERENCE_PREFIX = f"keyring:{SERVICE_NAME}:"
 
@@ -36,12 +35,15 @@ def get_github_token(credential_ref: str) -> str:
 
 
 def delete_github_token(credential_ref: str) -> None:
-    """Delete a stored GitHub token."""
+    """Delete a stored GitHub token if it exists."""
     if not credential_ref.startswith(REFERENCE_PREFIX):
         raise ValueError("Invalid GitHub credential reference")
 
     account = credential_ref[len(REFERENCE_PREFIX):]
     if not account.isdecimal():
         raise ValueError("Invalid GitHub credential reference")
+
+    if keyring.get_password(SERVICE_NAME, account) is None:
+        return
 
     keyring.delete_password(SERVICE_NAME, account)

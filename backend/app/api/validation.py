@@ -3,7 +3,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database.session import get_db
+from app.services.discovery_service import LibraryNotReadyError
 from app.api.auth import get_current_user
 from app.models.project import User
 from app.schemas.validation import ConfigurationValidationResponse
@@ -38,4 +39,9 @@ def validate_project_configuration(
         raise HTTPException(
             status_code=404,
             detail="Project not found",
+        )
+    except LibraryNotReadyError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
         )
