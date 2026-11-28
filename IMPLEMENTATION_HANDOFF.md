@@ -362,3 +362,50 @@ without silently changing stored selections.
 
 Implementation only. No tests, migrations, or runtime checks have been run.
 All verification remains deferred to the final integration and repair stage.
+
+## Slice 5 — Project configuration validation
+
+### Implemented scope
+
+Added a read-only configuration validation endpoint:
+
+- `GET /api/projects/{project_id}/configuration/validation`
+
+The endpoint:
+
+- Checks that the project belongs to the authenticated user.
+- Reads the project's saved agent and skill selections.
+- Compares saved IDs against the current toolkit catalog.
+- Reports selected agents and skills that are no longer available.
+- Checks explicitly declared metadata requirements.
+- Checks explicitly declared metadata incompatibilities.
+- Returns the catalog revision and saved configuration version.
+
+### Validation behavior
+
+Validation does not modify project configuration or selection rows.
+
+It does not silently remove unavailable selections, change selection order, or create a configuration record.
+
+If a project has no configuration record, the returned configuration version is `0`.
+
+Only explicit catalog metadata is considered for dependency and compatibility validation.
+
+Currently recognized metadata keys:
+
+- `requires`: one catalog item ID or a list of catalog item IDs that must also be selected.
+- `incompatible_with`: one catalog item ID or a list of catalog item IDs that must not be selected alongside the declaring item.
+
+Descriptions, Markdown prose, inferred relationships, and undeclared compatibility assumptions are not validation rules.
+
+### Deferred
+
+- Executing selected agents or skills.
+- Installing or generating toolkit files.
+- Automatically fixing invalid selections.
+- Inferring dependencies or compatibility.
+- Frontend configuration and validation UI.
+
+### Verification status
+
+Implementation added, but runtime verification remains deferred until all feature slices are complete.
