@@ -1,11 +1,12 @@
-"""Authentication API endpoints."""
+﻿"""Authentication API endpoints."""
 
 import hashlib
 import hmac
 from datetime import datetime, timedelta
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -73,6 +74,17 @@ def _verify_signed_state(signed_state: str) -> Optional[str]:
         return None
 
 
+@router.get("/github/login")
+async def github_login():
+    """Redirect the browser to GitHub OAuth using a signed one-time state."""
+    oauth_url, original_state = AuthService(None).get_oauth_url(settings.github_redirect_uri)
+    _store_oauth_state(original_state)
+
+    parts = urlsplit(oauth_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query["state"] = _sign_state(original_state)
+    redirect_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    return RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
 @router.get("/github-url", response_model=GitHubOAuthURL)
 async def get_github_oauth_url():
     """

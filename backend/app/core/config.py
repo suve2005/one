@@ -1,49 +1,40 @@
-"""Configuration settings for the backend application."""
+﻿"""Application settings loaded from the repository-root .env file."""
 
 import os
 from pathlib import Path
-from typing import Optional
+from dotenv import load_dotenv
 
-# Base paths
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
-ROOT_DIR = BASE_DIR
+BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+REPO_ROOT = BACKEND_DIR.parent
+# Keep legacy path names available to existing imports.
+BASE_DIR = BACKEND_DIR
+ROOT_DIR = REPO_ROOT
+load_dotenv(REPO_ROOT / ".env", override=False)
 
-# Server settings
-HOST: str = "0.0.0.0"
-PORT: int = 8000
-DEBUG: bool = os.getenv("DEBUG", "False").lower() in ("true", "1", "yes")
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", "8000"))
+DEBUG = os.getenv("DEBUG", "False").lower() in ("true", "1", "yes")
 
-# Database settings
-DB_HOST: str = os.getenv("DB_HOST", "localhost")
-DB_PORT: int = int(os.getenv("DB_PORT", "5432"))
-DB_NAME: str = os.getenv("DB_NAME", "ai_workspace")
-DB_USER: str = os.getenv("DB_USER", "postgres")
-DB_PASSWORD: str = os.getenv("DB_PASSWORD", "")
+DB_HOST = os.getenv("DB_HOST", "localhost")
+DB_PORT = int(os.getenv("DB_PORT", "5432"))
+DB_NAME = os.getenv("DB_NAME", "ai_engineering_workspace")
+DB_USER = os.getenv("DB_USER", "workspace_app")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 
-# GitHub OAuth settings
-GITHUB_CLIENT_ID: str = os.getenv("GITHUB_CLIENT_ID", "")
-GITHUB_CLIENT_SECRET: str = os.getenv("GITHUB_CLIENT_SECRET", "")
-GITHUB_REDIRECT_URI: str = os.getenv(
-    "GITHUB_REDIRECT_URI", "http://localhost:8000/auth/github/callback"
+GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "")
+GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "")
+GITHUB_REDIRECT_URI = os.getenv(
+    "GITHUB_REDIRECT_URI", "http://localhost:8000/api/auth/github/callback"
 )
 
-# VS Code settings
-VSCODE_PATH: str = os.getenv(
+VSCODE_PATH = os.getenv(
     "VSCODE_PATH", "/Applications/Visual Studio Code.app/Contents/MacOS/code"
 )
-
-# Local project directory
-PROJECTS_DIR: Path = BASE_DIR / "projects"
-
-# Frontend settings
-FRONTEND_URL: str = os.getenv(
-    "FRONTEND_URL", "http://localhost:3000"
-)
+PROJECTS_DIR = Path(os.getenv("PROJECTS_DIR", str(BACKEND_DIR / "projects")))
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
 
 class Settings:
-    """Pydantic-like settings class."""
-
     def __init__(self) -> None:
         self.host = HOST
         self.port = PORT
@@ -61,5 +52,4 @@ class Settings:
         self.frontend_url = FRONTEND_URL
 
 
-# Default settings instance
 settings = Settings()

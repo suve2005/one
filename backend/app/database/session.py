@@ -1,32 +1,39 @@
-"""Database session management."""
+﻿"""SQLAlchemy engine and request-scoped database sessions."""
+
+from collections.abc import Generator
 
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.core.config import settings
 
-# Database URL
-DATABASE_URL = (
-    f"postgresql://{settings.db_user}:{settings.db_password}"
-    f"@{settings.db_host}:{settings.db_port}/{settings.db_name}"
+DATABASE_URL = URL.create(
+    drivername="postgresql+psycopg",
+    username=settings.db_user,
+    password=settings.db_password,
+    host=settings.db_host,
+    port=settings.db_port,
+    database=settings.db_name,
 )
 
-# Create engine
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
     echo=settings.debug,
 )
 
-# Session maker
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+SessionLocal = sessionmaker(
+    bind=engine,
+    autoflush=False,
+    autocommit=False,
+)
 
-# Base class for models
 Base = declarative_base()
 
 
-def get_db():
-    """Dependency that provides a database session."""
+def get_db() -> Generator:
+    """Yield one database session per request and always close it."""
     db = SessionLocal()
     try:
         yield db

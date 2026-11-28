@@ -1,0 +1,1 @@
+"""Alembic environment configuration - legacy import location."""
