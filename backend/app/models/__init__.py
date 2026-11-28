@@ -6,10 +6,12 @@ from app.models.project import (
     Project,
     CloneJob,
 )
+from app.models.library import LibrarySync
 
 __all__ = [
     "User",
     "GitHubConnection",
     "Project",
     "CloneJob",
+    "LibrarySync",
 ]

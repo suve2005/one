@@ -196,3 +196,45 @@ Record discovered issues for the final integration and repair stage.
 
 Update this document when a slice is completed. Distinguish implemented
 functionality from functionality that has actually been verified.
+
+## 11. Slice 2 implementation progress
+
+### Toolkit library management
+
+The following implementation has been added but is not yet verified:
+
+- `backend/app/models/library.py`
+  - Adds the library-level `LibrarySync` record.
+- `backend/alembic/versions/0002_library_sync.py`
+  - Adds the library sync tracking table through an additive migration.
+- `backend/app/services/library_service.py`
+  - Uses `~/.ai-workspace/library/personal-agent-toolkit/` as the local checkout.
+  - Clones the public toolkit repository on first initialization.
+  - Reuses an existing valid checkout without automatically pulling.
+  - Supports explicit synchronization using a temporary fresh clone.
+  - Validates the Git repository and its origin.
+  - Retains the previous checkout if synchronization fails.
+  - Tracks the current commit and last successful sync time.
+  - Prevents concurrent library operations within the running backend process.
+- `backend/app/api/library.py`
+  - Adds authenticated status, initialize, and sync endpoints.
+- `backend/app/main.py`
+  - Registers the library router.
+
+### API contract
+
+- `GET /api/library/status`
+- `POST /api/library/initialize`
+- `POST /api/library/sync`
+
+The API does not expose local filesystem paths or Git credentials.
+
+### Important implementation boundary
+
+Library initialization does not automatically update an existing checkout. Only the explicit sync endpoint updates it.
+
+The discovery catalog, metadata parser, diagnostics, cache, project selections, and configuration validation have not yet been implemented.
+
+### Verification
+
+These changes have not yet been tested or run. Database migrations have not been applied. Verify them during the consolidated final integration and repair stage.

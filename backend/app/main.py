@@ -3,7 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, github, projects, clone
+from app.api import auth, github, projects, clone, library
 from app.core.config import settings
 
 app = FastAPI(
@@ -30,6 +30,7 @@ app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(github.router, prefix="/api/github", tags=["github"])
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
 app.include_router(clone.router, prefix="/api/clone", tags=["clone"])
+app.include_router(library.router, prefix="/api/library", tags=["library"])
 
 
 @app.get("/health")
