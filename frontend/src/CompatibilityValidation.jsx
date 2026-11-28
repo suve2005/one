@@ -1,12 +1,15 @@
 
 import { useEffect, useState } from "react";
 import {
-  ShieldCheck, LoaderCircle, AlertCircle,
-  CheckCircle2, RefreshCw
+  ShieldCheck,
+  LoaderCircle,
+  AlertCircle,
+  CheckCircle2,
+  RefreshCw
 } from "lucide-react";
 
 import { api } from "./api";
-import "./phase2.css";
+import "./styles.css";
 
 export default function CompatibilityValidation({ projects = [] }) {
   const [projectId, setProjectId] = useState("");
@@ -17,24 +20,39 @@ export default function CompatibilityValidation({ projects = [] }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!projectId && projects.length) {
-      setProjectId(String(projects[0].id ?? projects[0].project_id));
+    if (!projectId && projects.length > 0) {
+      const firstProjectId =
+        projects[0].id ?? projects[0].project_id;
+
+      if (firstProjectId != null) {
+        setProjectId(String(firstProjectId));
+      }
     }
   }, [projects, projectId]);
 
   async function loadConfiguration() {
-    if (!projectId) return;
+    if (!projectId) {
+      setConfiguration(null);
+      return;
+    }
 
     setLoading(true);
     setError("");
+    setResult(null);
 
     try {
       const response = await api.projectConfiguration(projectId);
+
       setConfiguration(
-        response?.configuration || response?.data || response
+        response?.configuration ??
+        response?.data ??
+        response
       );
     } catch (err) {
-      setError(err.message);
+      setConfiguration(null);
+      setError(
+        err.message || "Unable to load project configuration."
+      );
     } finally {
       setLoading(false);
     }
@@ -42,21 +60,38 @@ export default function CompatibilityValidation({ projects = [] }) {
 
   useEffect(() => {
     if (projectId) {
-      setResult(null);
       loadConfiguration();
+    } else {
+      setConfiguration(null);
+      setResult(null);
     }
   }, [projectId]);
 
   async function validate() {
+    if (!projectId) {
+      setError("Please select a project first.");
+      return;
+    }
+
     setValidating(true);
     setError("");
     setResult(null);
 
     try {
-      const response = await api.validateConfiguration(projectId, {});
-      setResult(response?.result || response?.data || response);
+      const response = await api.validateConfiguration(
+        projectId,
+        {}
+      );
+
+      setResult(
+        response?.result ??
+        response?.data ??
+        response
+      );
     } catch (err) {
-      setError(err.message);
+      setError(
+        err.message || "Configuration validation failed."
+      );
     } finally {
       setValidating(false);
     }
@@ -64,10 +99,13 @@ export default function CompatibilityValidation({ projects = [] }) {
 
   return (
     <div className="phase2-page">
+
       <div className="phase2-heading">
         <div>
           <h1>Compatibility & Validation</h1>
-          <p>Review and validate a project's agent and skill configuration.</p>
+          <p>
+            Review and validate a project's agent and skill configuration.
+          </p>
         </div>
 
         <button
@@ -75,44 +113,88 @@ export default function CompatibilityValidation({ projects = [] }) {
           onClick={loadConfiguration}
           disabled={!projectId || loading}
         >
-          <RefreshCw size={15} /> Refresh
+          {loading ? (
+            <LoaderCircle className="spin" size={15} />
+          ) : (
+            <RefreshCw size={15} />
+          )}
+          Refresh
         </button>
       </div>
 
       <section className="phase2-section">
-        <label className="phase2-label">SELECT PROJECT</label>
+        <label
+          className="phase2-label"
+          htmlFor="validation-project"
+        >
+          SELECT PROJECT
+        </label>
 
         <select
+          id="validation-project"
           className="phase2-select"
           value={projectId}
           onChange={e => setProjectId(e.target.value)}
         >
           <option value="">Choose a project</option>
-          {projects.map(project => {
+
+          {projects.map((project, index) => {
             const id = project.id ?? project.project_id;
+
+            if (id == null) return null;
+
             return (
-              <option key={id} value={String(id)}>
-                {project.name || project.project_name || project.repository_name || `Project ${id}`}
+              <option key={id ?? index} value={String(id)}>
+                {project.name ||
+                  project.project_name ||
+                  project.repository_name ||
+                  `Project ${id}`}
               </option>
             );
           })}
         </select>
+
+        {projects.length === 0 && (
+          <p className="phase2-muted">
+            No projects are available. Connect or clone a project first.
+          </p>
+        )}
       </section>
 
       {error && (
-        <div className="phase2-error">
-          <AlertCircle size={17} /> {error}
+        <div className="phase2-error" role="alert">
+          <AlertCircle size={17} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {!projectId && projects.length > 0 && (
+        <div className="phase2-state">
+          <ShieldCheck size={27} />
+          <strong>Select a project</strong>
+          <span>
+            Choose a project to view its configuration and run validation.
+          </span>
         </div>
       )}
 
       {loading ? (
         <div className="phase2-state">
-          <LoaderCircle className="spin" />
-          Loading configuration...
+          <LoaderCircle className="spin" size={25} />
+          <span>Loading project configuration...</span>
         </div>
       ) : configuration ? (
         <section className="phase2-section">
-          <h2>Current configuration</h2>
+
+          <div className="phase2-section-heading">
+            <div>
+              <h2>Current configuration</h2>
+              <p>
+                Review the agents and skills configured for this project.
+              </p>
+            </div>
+          </div>
+
           <pre className="phase2-json">
             {JSON.stringify(configuration, null, 2)}
           </pre>
@@ -120,28 +202,43 @@ export default function CompatibilityValidation({ projects = [] }) {
           <button
             className="primary-button"
             onClick={validate}
-            disabled={validating}
+            disabled={validating || loading}
           >
+            {validating ? (
+              <LoaderCircle className="spin" size={16} />
+            ) : (
+              <ShieldCheck size={16} />
+            )}
+
             {validating
-              ? <LoaderCircle className="spin" size={16} />
-              : <ShieldCheck size={16} />}
-            {validating ? "Validating..." : "Validate configuration"}
+              ? "Validating..."
+              : "Validate configuration"}
           </button>
+
         </section>
       ) : null}
 
       {result && (
         <section className="phase2-section">
+
           <div className="phase2-section-heading">
-            <h2>Validation result</h2>
+            <div>
+              <h2>Validation result</h2>
+              <p>
+                Review the compatibility checks returned by the backend.
+              </p>
+            </div>
+
             <CheckCircle2 size={21} />
           </div>
 
           <pre className="phase2-json">
             {JSON.stringify(result, null, 2)}
           </pre>
+
         </section>
       )}
+
     </div>
   );
 }
