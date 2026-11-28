@@ -26,11 +26,9 @@ from app.schemas.github import (
     CloneResponse,
 )
 from app.schemas.projects import (
-    ProjectBase,
     ProjectCreate,
     ProjectUpdate,
     ProjectOut,
-    ProjectDetail,
     ProjectList,
     ProjectListResponse,
 )
@@ -61,11 +59,9 @@ __all__ = [
     "CloneRequest",
     "CloneResponse",
     # Project schemas
-    "ProjectBase",
     "ProjectCreate",
     "ProjectUpdate",
     "ProjectOut",
-    "ProjectDetail",
     "ProjectList",
     "ProjectListResponse",
     # Clone schemas
