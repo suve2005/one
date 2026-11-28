@@ -7,7 +7,6 @@ services:
 
     ports:
       - "127.0.0.1:5432:5432"
-      - ./backend/DB/init/01-create-app-user.sh:/docker-entrypoint-initdb.d/01-create-app-user.sh:ro
 
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -18,6 +17,7 @@ services:
 
     volumes:
       - postgres_data:/var/lib/postgresql
+      - ./backend/DB/init/01-create-app-user.sh:/docker-entrypoint-initdb.d/01-create-app-user.sh:ro
 
     healthcheck:
       test:

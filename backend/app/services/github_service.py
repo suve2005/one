@@ -4,7 +4,9 @@ from typing import List, Optional
 from fastapi import Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.schemas.github import GitHubRepository, GitHubUser
+from app.database.session import get_db
+from app.schemas.github import GitHubRepository
+from app.schemas.auth import GitHubUser
 from app.services.auth_service import AuthService
 
 

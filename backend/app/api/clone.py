@@ -6,12 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.schemas.github import CloneRequest, CloneResponse
+
 from app.schemas.clone import (
-    CloneRequest,
-    CloneResponse,
     CloneJobStatus,
-    CloneTriggerResponse,
+    CloneJobCreate,
+    CloneJobUpdate,
     CloneProgressResponse,
+    CloneTriggerResponse,
 )
 from app.schemas.github import GitHubRepoSelect
 from app.services.clone_service import CloneService, get_clone_service

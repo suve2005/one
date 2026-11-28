@@ -13,9 +13,9 @@ from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.models.project import Project, CloneJob
+from app.schemas.github import CloneRequest, CloneResponse
+
 from app.schemas.clone import (
-    CloneRequest,
-    CloneResponse,
     CloneJobStatus,
     CloneJobCreate,
     CloneJobUpdate,

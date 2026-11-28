@@ -5,7 +5,8 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.schemas.github import GitHubRepository, GitHubUser
+from app.schemas.github import GitHubRepository
+from app.schemas.auth import GitHubUser
 from app.services.github_service import GitHubService, get_github_service
 from app.services.auth_service import AuthService, get_auth_service
 from app.database.session import get_db
