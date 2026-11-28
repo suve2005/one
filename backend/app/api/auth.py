@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Optional
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.schemas.auth import GitHubOAuthURL, GitHubUser, Token
 from app.services.auth_service import AuthService, get_auth_service
 from app.database.session import get_db
+from app.services.credential_store import get_github_token
 
 from uuid import UUID
 from app.models.project import User
@@ -222,40 +223,38 @@ async def github_oauth_callback(
 
 @router.get("/github/user", response_model=GitHubUser)
 async def get_current_github_user(
-    token: str,
-    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    """
-    Get the current authenticated GitHub user's information.
+    """Get the authenticated user's GitHub profile."""
 
-    Args:
-        token: Access token from OAuth flow
+    connection = current_user.github_connection
 
-    Returns:
-        GitHubUser with user information
-    """
-    auth_service = AuthService(db)
-
-    # Verify token
-    token_data = auth_service.verify_token(token)
-    if not token_data:
+    if not connection:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
+            detail="GitHub account is not connected",
         )
 
     try:
-        github_user = await auth_service.get_github_user(token)
-        return github_user
-    except Exception as e:
+        access_token = get_github_token(connection.credential_ref)
+    except (LookupError, ValueError):
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get GitHub user: {str(e)}",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="GitHub credential unavailable. Reconnect your account.",
         )
 
+    try:
+        return await AuthService(None).get_github_user(access_token)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unable to retrieve GitHub profile",
+        )
 
 @router.post("/test-token", response_model=GitHubUser)
-async def test_github_token(access_token: str):
+async def test_github_token(
+    access_token: str = Body(..., embed=True),
+):
     """
     Test if a GitHub access token is valid and get user info.
 

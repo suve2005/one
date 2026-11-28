@@ -2,7 +2,7 @@
 
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.schemas.github import GitHubRepository
@@ -87,117 +87,70 @@ async def list_repositories(
 async def get_repository(
     owner: str,
     name: str,
-    access_token: str = Query(..., description="GitHub OAuth access token"),
+    current_user: User = Depends(get_current_user),
     github_service: GitHubService = Depends(get_github_service),
 ):
-    """
-    Get detailed information about a specific repository.
+    """Get repository details using the connected GitHub credential."""
 
-    Args:
-        owner: Repository owner
-        name: Repository name
-        access_token: GitHub OAuth access token
-
-    Returns:
-        GitHubRepository with detailed information
-    """
-    if not access_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Access token is required",
-        )
+    access_token = _get_user_github_token(current_user)
 
     try:
-        repo = await github_service.get_repository_details(owner, name, access_token)
+        repo = await github_service.get_repository_details(
+            owner,
+            name,
+            access_token,
+        )
         if not repo:
             raise HTTPException(status_code=404, detail="Repository not found")
         return repo
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to fetch repository: {str(e)}",
+            detail="Failed to fetch repository",
         )
 
 
 @router.get("/user", response_model=GitHubUser)
 async def get_user(
-    access_token: str = Query(..., description="GitHub OAuth access token"),
+    current_user: User = Depends(get_current_user),
     github_service: GitHubService = Depends(get_github_service),
 ):
-    """
-    Get the authenticated user's information.
+    """Get the connected GitHub user's information."""
 
-    Args:
-        access_token: GitHub OAuth access token
-
-    Returns:
-        GitHubUser with user information
-    """
-    if not access_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Access token is required",
-        )
+    access_token = _get_user_github_token(current_user)
 
     try:
-        user = await github_service.auth_service.get_github_user(access_token)
-        return user
-    except Exception as e:
+        return await github_service.auth_service.get_github_user(access_token)
+    except Exception:
         raise HTTPException(
-            status_code=500,
-            detail=f"Failed to fetch user: {str(e)}",
+            status_code=401,
+            detail="Failed to retrieve GitHub user",
         )
-
 
 @router.get("/test-connection", response_model=GitHubUser)
 async def test_github_connection(
-    access_token: str = Query(..., description="GitHub OAuth access token"),
+    current_user: User = Depends(get_current_user),
     github_service: GitHubService = Depends(get_github_service),
 ):
-    """
-    Test the GitHub connection with the provided access token.
+    """Test the stored GitHub credential."""
 
-    This endpoint verifies that the access token is valid and returns
-    basic user information to confirm the connection is working.
-
-    Args:
-        access_token: GitHub OAuth access token
-
-    Returns:
-        GitHubUser if connection is successful
-    """
-    if not access_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Access token is required",
-        )
+    access_token = _get_user_github_token(current_user)
 
     try:
-        user = await github_service.get_github_user(access_token)
-        return user
-    except Exception as e:
+        if not await github_service.test_connection(access_token):
+            raise HTTPException(
+                status_code=401,
+                detail="GitHub connection is no longer valid",
+            )
+
+        return await github_service.auth_service.get_github_user(access_token)
+
+    except HTTPException:
+        raise
+    except Exception:
         raise HTTPException(
             status_code=401,
-            detail=f"Connection test failed: {str(e)}",
+            detail="GitHub connection test failed",
         )
-
-@router.delete("/connection", status_code=204)
-async def disconnect_github(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Remove the linked GitHub account and its locally stored credential."""
-
-    connection = current_user.github_connection
-
-    if not connection:
-        return Response(status_code=204)
-
-    delete_github_token(connection.credential_ref)
-
-    db.delete(connection)
-    db.commit()
-
-    return Response(status_code=204)

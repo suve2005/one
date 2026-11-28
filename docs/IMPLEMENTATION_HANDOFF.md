@@ -1,0 +1,198 @@
+
+
+# AI Engineering Workspace — Implementation Handoff
+
+> Living implementation notes for agents continuing work on this repository.
+> Read this before modifying the backend.
+
+## 1. Repository boundaries
+
+- Product repository: `suve2005/one`.
+- External source library: `suve2005/personal-agent-toolkit`.
+- The toolkit is the canonical source for agent, skill, and template definitions.
+- Never copy the toolkit into this repository or maintain a second editable copy.
+- Toolkit operations must work on the user's local filesystem.
+
+## 2. Implementation source of truth
+
+Follow these documents:
+
+- `AI_Workspace_next_milestone_handoff.md`
+- `backend/DB/POST_MERGE_COMPATIBILITY.md`
+- `backend/DB/README.md`
+- `docs/project_brief.md`
+- `docs/architecture-decision.md`
+
+The Phase 1 Alembic migration defines the existing database contract.
+Do not rewrite an already-applied migration to accommodate application code.
+Use additive migrations for future schema changes.
+
+## 3. Current implementation work — Slice 1
+
+The backend is being reconciled with the Phase 1 PostgreSQL schema.
+
+### Database models
+
+The intended model structure is:
+
+- `User`: UUID primary key, display name, email and timestamps.
+- `GitHubConnection`: UUID primary key, UUID user foreign key, GitHub account ID, username and credential reference.
+- `Project`: UUID primary key, UUID user foreign key, optional GitHub connection foreign key, repository metadata and local path.
+- `CloneJob`: UUID primary key, UUID project foreign key, status, progress, current step and timestamps.
+
+Do not reintroduce legacy database fields such as integer IDs, `deleted_at`,
+`is_cloned`, `clone_in_progress`, or clone-job `branch`.
+
+### Authentication
+
+- GitHub OAuth creates or updates a local application user.
+- GitHub accounts are stored in `github_connections`.
+- The browser receives an HTTP-only application session cookie.
+- Normal authenticated requests resolve the local user from that session.
+- GitHub access tokens must never be stored in PostgreSQL or frontend code.
+- `credential_ref` points to a credential held by the operating system credential store.
+- Use the credential-store service instead of passing GitHub tokens through API URLs.
+
+### Project management
+
+- Project IDs are UUIDs.
+- Project operations must be scoped to the authenticated user.
+- Never trust a client-supplied owner or user ID.
+- Project deletion removes the database record and related clone-job records.
+- Deleting a project record must not silently delete its local repository directory.
+
+### Cloning
+
+- The frontend request uses `repository_id`, `repository_full_name`,
+  `destination`, and `folder_name`.
+- Projects and clone jobs are created before the clone operation runs.
+- Clone jobs use the Phase 1 status values:
+  `pending`, `cloning`, `completed`, `failed`, and `cancelled`.
+- Clone status and progress requests must enforce project ownership.
+- Private repository credentials must not appear in clone URLs, command
+  arguments, API responses, or logs.
+
+## 4. Toolkit library — Slice 2
+
+Canonical local location:
+
+- Windows: `%USERPROFILE%\.ai-workspace\library\personal-agent-toolkit\`
+- macOS/Linux: `~/.ai-workspace/library/personal-agent-toolkit/`
+
+Required behavior:
+
+- Clone the toolkit on first use if it does not exist.
+- Reuse the existing local clone on subsequent starts.
+- Never automatically pull updates at application startup.
+- Provide an explicit authenticated synchronization operation.
+- Verify the local Git repository and its configured origin.
+- Track the current commit and last successful sync time in a library-level
+  `LibrarySync` record.
+- Preserve the last known-good checkout if synchronization fails.
+- Prevent concurrent sync operations.
+- Invalidate the catalog cache only after a successful update.
+- Do not expose raw filesystem paths or Git credentials through the API.
+
+Expected API operations:
+
+- `GET /api/library/status`
+- `POST /api/library/initialize`
+- `POST /api/library/sync`
+
+## 5. Discovery — Slice 3
+
+Read only canonical toolkit locations:
+
+- `agents/`
+- `skills/`
+
+Do not count `.claude/agents/` or `.claude/skills/` as separate catalog items.
+
+Current canonical toolkit structure:
+
+- 8 agent Markdown files.
+- 54 `SKILL.md` files across 18 numbered domain directories.
+- `templates/AGENTS.md` and `templates/CLAUDE.md` are compulsory templates,
+  not selectable agents or skills.
+
+Metadata parsing rules:
+
+- Agent definitions are Markdown documents with headings and sections.
+  They are not assumed to have YAML frontmatter.
+- Skill definitions use YAML frontmatter, typically including `name`
+  and `description`.
+- Parse only metadata that actually exists.
+- Optional missing fields must remain empty or null.
+- Do not infer dependencies or compatibility from prose.
+- Do not count adapter files or symlinks as canonical definitions.
+- A malformed definition should produce a diagnostic for that file without
+  preventing valid sibling definitions from being discovered.
+- Preserve original toolkit Markdown files unchanged.
+
+## 6. Project selections — Slice 4
+
+After project ownership is established, add persistence for:
+
+- Project agent selections.
+- Project skill selections.
+- Project configuration/version metadata.
+
+Requirements:
+
+- Use UUID project foreign keys with `ON DELETE CASCADE`.
+- A row represents a selected item; do not add an `is_selected` column.
+- Enforce uniqueness for each project/item combination.
+- Agent and skill selections must be independently replaceable.
+- Replacing one selection set must not modify the other.
+- Use atomic full-set replacement.
+- Include configuration-version handling for stale-write detection.
+- Store stable IDs and necessary revision/hash/timestamp metadata only.
+- Never copy canonical Markdown bodies or descriptions into PostgreSQL.
+
+## 7. Validation — Slice 5
+
+Validation must:
+
+- Compare saved selections against the current catalog.
+- Report missing or unavailable definitions.
+- Report only explicitly declared dependency or compatibility issues.
+- Never silently delete or modify saved selections.
+- Never invent dependencies or a compatibility matrix.
+- Never execute agents or skills.
+
+## 8. Explicitly deferred
+
+Do not implement these as part of the current milestone:
+
+- Agent execution.
+- Skill execution.
+- Model/provider configuration.
+- Runtime installation.
+- Project configuration generation.
+- Installing `AGENTS.md` or `CLAUDE.md`.
+- VS Code configuration integration.
+- Copying toolkit definitions into this repository.
+
+## 9. Development constraints
+
+- Keep changes minimal and limited to required functionality.
+- Preserve existing teammate code and unrelated features.
+- Do not modify the separate toolkit repository.
+- Do not modify `pyproject.toml`, `.python-version`, or `uv.lock`.
+- Do not run destructive database operations.
+- Do not run migrations against an existing database without checking its state.
+- Do not claim functionality is verified before the final verification pass.
+
+## 10. Verification status
+
+The implementation is currently in progress.
+
+The project owner has explicitly deferred all testing, runtime checks,
+compatibility audits, and database migration checks until all implementation
+slices are complete.
+
+Do not interrupt implementation to start a verification pass.
+Record discovered issues for the final integration and repair stage.
+
+Update this document when a slice is completed. Distinguish implemented
+functionality from functionality that has actually been verified.
