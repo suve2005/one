@@ -3,4 +3,4 @@ uv.lock
 uv.toml
 
 .env
-.py[cod]
+*.py[cod]
