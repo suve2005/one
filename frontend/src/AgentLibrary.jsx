@@ -1,13 +1,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  Bot,
-  Search,
-  RefreshCw,
-  ChevronRight,
-  X,
-  LoaderCircle,
-  AlertCircle
+  Bot, Search, RefreshCw, ChevronRight,
+  X, LoaderCircle, AlertCircle
 } from "lucide-react";
 
 import { api, unwrapList } from "./api";
@@ -40,7 +35,7 @@ export default function AgentLibrary() {
         unwrapList(result, ["agents", "items", "results"])
       );
     } catch (err) {
-      setError(err.message || "Unable to load agents.");
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -51,7 +46,7 @@ export default function AgentLibrary() {
   }, []);
 
   const filteredAgents = useMemo(() => {
-    const term = search.toLowerCase().trim();
+    const term = search.toLowerCase();
 
     return agents.filter(agent => {
       const searchable = [
@@ -59,10 +54,7 @@ export default function AgentLibrary() {
         agent.description,
         agent.type,
         agent.category
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
+      ].filter(Boolean).join(" ").toLowerCase();
 
       return searchable.includes(term);
     });
@@ -70,65 +62,39 @@ export default function AgentLibrary() {
 
   async function openDetails(agent) {
     setSelected(agent);
-    setError("");
 
     const id = getId(agent);
-
     if (id == null) return;
 
     setDetailLoading(true);
 
     try {
       const result = await api.agent(id);
-
-      setSelected(
-        result?.agent ||
-        result?.data ||
-        result
-      );
+      setSelected(result?.agent || result?.data || result);
     } catch (err) {
-      setError(err.message || "Unable to load agent details.");
+      setError(err.message);
     } finally {
       setDetailLoading(false);
     }
   }
 
-  function closeDetails() {
-    setSelected(null);
-    setDetailLoading(false);
-  }
-
   return (
     <div className="phase2-page">
-
-      {/* PAGE HEADER */}
-
       <div className="phase2-heading">
         <div>
           <h1>Agent Library</h1>
-          <p>
-            Discover and explore the agents available in your workspace.
-          </p>
+          <p>Discover and explore the agents available in your workspace.</p>
         </div>
 
-        <button
-          className="secondary-button"
-          onClick={loadAgents}
-          disabled={loading}
-        >
-          <RefreshCw size={15} />
-          Refresh
+        <button className="secondary-button" onClick={loadAgents}>
+          <RefreshCw size={15} /> Refresh
         </button>
       </div>
-
-      {/* SEARCH */}
 
       <div className="phase2-toolbar">
         <label className="phase2-search">
           <Search size={17} />
-
           <input
-            type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search agents..."
@@ -140,43 +106,27 @@ export default function AgentLibrary() {
         </span>
       </div>
 
-      {/* ERROR MESSAGE */}
-
       {error && (
         <div className="phase2-error">
           <AlertCircle size={17} />
-          <span>{error}</span>
+          {error}
         </div>
       )}
 
-      {/* LOADING STATE */}
-
       {loading ? (
         <div className="phase2-state">
-          <LoaderCircle className="spin" size={25} />
-          <span>Loading agents from backend...</span>
+          <LoaderCircle className="spin" />
+          Loading agents from backend...
         </div>
-
       ) : filteredAgents.length === 0 ? (
-
-        /* EMPTY STATE */
-
         <div className="phase2-state">
           <Bot size={28} />
-
           <strong>No agents found</strong>
-
           <span>
-            {search
-              ? "Try changing your search."
-              : "The backend returned no available agents."}
+            The backend returned no matching agents.
           </span>
         </div>
-
       ) : (
-
-        /* AGENT CARDS */
-
         <div className="phase2-card-grid">
           {filteredAgents.map((agent, index) => (
             <button
@@ -190,15 +140,12 @@ export default function AgentLibrary() {
 
               <div className="phase2-card-content">
                 <strong>{getName(agent)}</strong>
-
                 <p>
                   {agent.description || "No description provided."}
                 </p>
 
                 {agent.type && (
-                  <span className="phase2-tag">
-                    {agent.type}
-                  </span>
+                  <span className="phase2-tag">{agent.type}</span>
                 )}
               </div>
 
@@ -208,35 +155,21 @@ export default function AgentLibrary() {
         </div>
       )}
 
-      {/* AGENT DETAILS PANEL */}
-
       {selected && (
-        <div
-          className="phase2-overlay"
-          onClick={closeDetails}
-        >
+        <div className="phase2-overlay" onClick={() => setSelected(null)}>
           <section
             className="phase2-detail-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="agent-detail-title"
             onClick={e => e.stopPropagation()}
           >
             <div className="phase2-detail-header">
               <div>
-                <div className="eyebrow">
-                  AGENT DETAILS
-                </div>
-
-                <h2 id="agent-detail-title">
-                  {getName(selected)}
-                </h2>
+                <div className="eyebrow">AGENT DETAILS</div>
+                <h2>{getName(selected)}</h2>
               </div>
 
               <button
-                className="secondary-button"
-                onClick={closeDetails}
-                aria-label="Close agent details"
+                className="icon-button"
+                onClick={() => setSelected(null)}
               >
                 <X size={18} />
               </button>
@@ -244,22 +177,16 @@ export default function AgentLibrary() {
 
             {detailLoading ? (
               <div className="phase2-state">
-                <LoaderCircle className="spin" size={25} />
-                <span>Loading details...</span>
+                <LoaderCircle className="spin" />
+                Loading details...
               </div>
             ) : (
               <div className="phase2-detail-content">
                 {Object.entries(selected).map(([key, value]) => (
-                  <div
-                    className="phase2-detail-row"
-                    key={key}
-                  >
-                    <span>
-                      {key.replaceAll("_", " ")}
-                    </span>
-
+                  <div className="phase2-detail-row" key={key}>
+                    <span>{key.replaceAll("_", " ")}</span>
                     <strong>
-                      {typeof value === "object" && value !== null
+                      {typeof value === "object"
                         ? JSON.stringify(value, null, 2)
                         : String(value ?? "—")}
                     </strong>
@@ -270,7 +197,6 @@ export default function AgentLibrary() {
           </section>
         </div>
       )}
-
     </div>
   );
 }

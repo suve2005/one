@@ -7,89 +7,107 @@ import {
   ChevronRight,
   X,
   LoaderCircle,
-  AlertCircle
+  AlertCircle,
+  FileText,
+  FolderOpen
 } from "lucide-react";
 
 import { api, unwrapList } from "./api";
 import "./styles.css";
 
 function getId(item) {
-  return item.id ?? item.skill_id ?? item.name;
+  return item?.id;
 }
 
 function getName(item) {
-  return item.name ?? item.skill_name ?? item.title ?? "Unnamed skill";
+  return item?.name || "Unnamed skill";
+}
+
+function getDomainName(skill) {
+  return skill?.domain_name || "Uncategorized";
+}
+
+function formatMetadata(value) {
+  if (value == null) return "—";
+
+  if (typeof value === "object") {
+    return JSON.stringify(value, null, 2);
+  }
+
+  return String(value);
 }
 
 export default function SkillsLibrary() {
   const [skills, setSkills] = useState([]);
   const [domains, setDomains] = useState([]);
+
+  const [totalSkills, setTotalSkills] = useState(0);
   const [domain, setDomain] = useState("All");
   const [search, setSearch] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [domainError, setDomainError] = useState("");
 
   const [selected, setSelected] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
 
   async function loadSkills() {
     setLoading(true);
     setError("");
+    setDomainError("");
+
+    const skillsPromise = api.skills();
+    const domainsPromise = api.skillDomains();
+
+    let skillsLoaded = false;
 
     try {
-      const [skillResult, domainResult] = await Promise.all([
-        api.skills(),
-        api.skillDomains()
-      ]);
+      const result = await skillsPromise;
+      const items = unwrapList(result, ["items"]);
 
-      setSkills(
-        unwrapList(skillResult, ["skills", "items", "results"])
-      );
+      setSkills(items);
+      setTotalSkills(result?.total ?? items.length);
 
-      setDomains(
-        unwrapList(domainResult, ["domains", "items", "results"])
-      );
+      skillsLoaded = true;
     } catch (err) {
-      setError(err.message || "Unable to load skills.");
       setSkills([]);
-      setDomains([]);
+      setTotalSkills(0);
+      setError(err.message || "Unable to load skills.");
     } finally {
       setLoading(false);
     }
+
+    try {
+      const result = await domainsPromise;
+      setDomains(unwrapList(result, ["domains"]));
+    } catch (err) {
+      setDomains([]);
+      setDomainError(
+        err.message || "Unable to load skill domains."
+      );
+    }
+
+    return skillsLoaded;
   }
 
   useEffect(() => {
     loadSkills();
   }, []);
 
-  const domainNames = useMemo(() => {
-    return [
-      ...new Set(
-        domains
-          .map(item =>
-            typeof item === "string"
-              ? item
-              : item.name ?? item.domain ?? item.label
-          )
-          .filter(Boolean)
-      )
-    ];
-  }, [domains]);
-
   const filteredSkills = useMemo(() => {
-    const term = search.toLowerCase().trim();
+    const term = search.trim().toLowerCase();
 
     return skills.filter(skill => {
-      const skillDomain = skill.domain ?? skill.category ?? "";
-
       const matchesDomain =
-        domain === "All" || skillDomain === domain;
+        domain === "All" || skill.domain_id === domain;
 
       const searchable = [
         getName(skill),
         skill.description,
-        skillDomain
+        skill.domain_name,
+        skill.source_path
       ]
         .filter(Boolean)
         .join(" ")
@@ -101,24 +119,32 @@ export default function SkillsLibrary() {
 
   async function openDetails(skill) {
     setSelected(skill);
-    setError("");
+    setDetailError("");
 
     const id = getId(skill);
 
-    if (id == null) return;
+    if (!id) {
+      setDetailError(
+        "This skill does not have a valid identifier."
+      );
+      return;
+    }
 
     setDetailLoading(true);
 
     try {
       const result = await api.skill(id);
 
-      setSelected(
+      const detail =
         result?.skill ||
         result?.data ||
-        result
-      );
+        result;
+
+      setSelected(detail);
     } catch (err) {
-      setError(err.message || "Unable to load skill details.");
+      setDetailError(
+        err.message || "Unable to load skill details."
+      );
     } finally {
       setDetailLoading(false);
     }
@@ -127,16 +153,19 @@ export default function SkillsLibrary() {
   function closeDetails() {
     setSelected(null);
     setDetailLoading(false);
+    setDetailError("");
   }
 
   return (
     <div className="phase2-page">
 
+      {/* Page heading */}
+
       <div className="phase2-heading">
         <div>
           <h1>Skills Library</h1>
           <p>
-            Explore available skills and their domains.
+            Explore and discover available engineering skills.
           </p>
         </div>
 
@@ -154,6 +183,8 @@ export default function SkillsLibrary() {
         </button>
       </div>
 
+      {/* Search and skill count */}
+
       <div className="phase2-toolbar">
 
         <label className="phase2-search">
@@ -162,16 +193,18 @@ export default function SkillsLibrary() {
           <input
             type="text"
             value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search skills..."
+            onChange={event => setSearch(event.target.value)}
+            placeholder="Search all skills..."
           />
         </label>
 
         <span className="phase2-count">
-          {filteredSkills.length} skills
+          {filteredSkills.length} of {totalSkills} skills
         </span>
 
       </div>
+
+      {/* Domain filters */}
 
       <div className="phase2-filters">
 
@@ -179,20 +212,29 @@ export default function SkillsLibrary() {
           className={domain === "All" ? "active" : ""}
           onClick={() => setDomain("All")}
         >
-          All domains
+          All skills
+          <span style={{ marginLeft: 6, opacity: 0.65 }}>
+            {totalSkills}
+          </span>
         </button>
 
-        {domainNames.map(name => (
+        {domains.map(item => (
           <button
-            key={name}
-            className={domain === name ? "active" : ""}
-            onClick={() => setDomain(name)}
+            key={item.id}
+            className={domain === item.id ? "active" : ""}
+            onClick={() => setDomain(item.id)}
           >
-            {name}
+            {item.name}
+
+            <span style={{ marginLeft: 6, opacity: 0.65 }}>
+              {item.skill_count}
+            </span>
           </button>
         ))}
 
       </div>
+
+      {/* Error messages */}
 
       {error && (
         <div className="phase2-error" role="alert">
@@ -201,11 +243,40 @@ export default function SkillsLibrary() {
         </div>
       )}
 
+      {domainError && !error && (
+        <div className="phase2-error" role="status">
+          <AlertCircle size={17} />
+          <span>
+            Skills loaded, but domain filters are unavailable.
+          </span>
+        </div>
+      )}
+
+      {/* Individual skill cards */}
+
       {loading ? (
 
         <div className="phase2-state">
           <LoaderCircle className="spin" size={25} />
           <span>Loading skills from backend...</span>
+        </div>
+
+      ) : error ? (
+
+        <div className="phase2-state">
+          <AlertCircle size={28} />
+          <strong>Unable to load skills</strong>
+          <span>
+            Check your backend connection and authentication.
+          </span>
+
+          <button
+            className="secondary-button"
+            onClick={loadSkills}
+          >
+            <RefreshCw size={15} />
+            Try again
+          </button>
         </div>
 
       ) : filteredSkills.length === 0 ? (
@@ -222,19 +293,19 @@ export default function SkillsLibrary() {
 
       ) : (
 
-        <div className="phase2-card-grid">
+        <div className="phase2-skill-grid">
 
           {filteredSkills.map((skill, index) => (
             <button
-              className="phase2-library-card"
-              key={getId(skill) ?? index}
+              className="phase2-skill-card"
+              key={getId(skill) || index}
               onClick={() => openDetails(skill)}
             >
-              <div className="phase2-card-icon">
-                <Layers size={20} />
+              <div className="phase2-skill-icon">
+                <FileText size={17} />
               </div>
 
-              <div className="phase2-card-content">
+              <div className="phase2-skill-info">
 
                 <strong>{getName(skill)}</strong>
 
@@ -242,21 +313,23 @@ export default function SkillsLibrary() {
                   {skill.description || "No description provided."}
                 </p>
 
-                {(skill.domain || skill.category) && (
-                  <span className="phase2-tag">
-                    {skill.domain || skill.category}
-                  </span>
-                )}
+                <span className="phase2-tag">
+                  {getDomainName(skill)}
+                </span>
 
               </div>
 
-              <ChevronRight size={17} />
-
+              <ChevronRight
+                size={15}
+                className="phase2-skill-arrow"
+              />
             </button>
           ))}
 
         </div>
       )}
+
+      {/* Skill details */}
 
       {selected && (
         <div
@@ -268,7 +341,7 @@ export default function SkillsLibrary() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="skill-detail-title"
-            onClick={e => e.stopPropagation()}
+            onClick={event => event.stopPropagation()}
           >
 
             <div className="phase2-detail-header">
@@ -300,26 +373,95 @@ export default function SkillsLibrary() {
                 <span>Loading skill details...</span>
               </div>
 
+            ) : detailError ? (
+
+              <div className="phase2-error" role="alert">
+                <AlertCircle size={17} />
+                <span>{detailError}</span>
+              </div>
+
             ) : (
 
               <div className="phase2-detail-content">
 
-                {Object.entries(selected).map(([key, value]) => (
-                  <div
-                    className="phase2-detail-row"
-                    key={key}
-                  >
-                    <span>
-                      {key.replaceAll("_", " ")}
-                    </span>
+                <div className="phase2-detail-row">
+                  <span>Domain</span>
+                  <strong>{getDomainName(selected)}</strong>
+                </div>
 
-                    <strong>
-                      {typeof value === "object" && value !== null
-                        ? JSON.stringify(value, null, 2)
-                        : String(value ?? "—")}
-                    </strong>
+                <div className="phase2-detail-row">
+                  <span>Description</span>
+                  <strong>
+                    {selected.description || "No description provided."}
+                  </strong>
+                </div>
+
+                <div className="phase2-detail-row">
+                  <span>Source path</span>
+                  <strong>{selected.source_path || "—"}</strong>
+                </div>
+
+                <div className="phase2-detail-row">
+                  <span>Skill ID</span>
+                  <strong>{selected.id || "—"}</strong>
+                </div>
+
+                {selected.content && (
+                  <div style={{ marginTop: 24 }}>
+                    <h3>
+                      <FileText
+                        size={17}
+                        style={{
+                          display: "inline",
+                          verticalAlign: "middle",
+                          marginRight: 8
+                        }}
+                      />
+                      Full skill instructions
+                    </h3>
+
+                    <pre
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        overflowWrap: "anywhere",
+                        fontFamily: "inherit",
+                        lineHeight: 1.7,
+                        marginTop: 12
+                      }}
+                    >
+                      {selected.content}
+                    </pre>
                   </div>
-                ))}
+                )}
+
+                {selected.frontmatter &&
+                  Object.keys(selected.frontmatter).length > 0 && (
+                    <div style={{ marginTop: 24 }}>
+                      <h3>
+                        <FolderOpen
+                          size={17}
+                          style={{
+                            display: "inline",
+                            verticalAlign: "middle",
+                            marginRight: 8
+                          }}
+                        />
+                        Skill metadata
+                      </h3>
+
+                      <pre
+                        style={{
+                          whiteSpace: "pre-wrap",
+                          overflowWrap: "anywhere",
+                          fontFamily: "inherit",
+                          lineHeight: 1.6,
+                          marginTop: 12
+                        }}
+                      >
+                        {formatMetadata(selected.frontmatter)}
+                      </pre>
+                    </div>
+                  )}
 
               </div>
 

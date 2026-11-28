@@ -1,10 +1,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  ClipboardList,
-  LoaderCircle,
-  RefreshCw,
-  AlertCircle
+  ClipboardList, LoaderCircle, RefreshCw, AlertCircle
 } from "lucide-react";
 
 import { api } from "./api";
@@ -17,21 +14,13 @@ export default function ConfigurationSummary({ projects = [] }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!projectId && projects.length > 0) {
-      const firstProjectId =
-        projects[0].id ?? projects[0].project_id;
-
-      if (firstProjectId != null) {
-        setProjectId(String(firstProjectId));
-      }
+    if (!projectId && projects.length) {
+      setProjectId(String(projects[0].id ?? projects[0].project_id));
     }
   }, [projects, projectId]);
 
   async function loadSummary() {
-    if (!projectId) {
-      setConfiguration(null);
-      return;
-    }
+    if (!projectId) return;
 
     setLoading(true);
     setError("");
@@ -40,37 +29,25 @@ export default function ConfigurationSummary({ projects = [] }) {
       const response = await api.projectConfiguration(projectId);
 
       setConfiguration(
-        response?.configuration ??
-        response?.data ??
-        response
+        response?.configuration || response?.data || response
       );
     } catch (err) {
-      setConfiguration(null);
-      setError(
-        err.message || "Unable to load the saved configuration."
-      );
+      setError(err.message);
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (projectId) {
-      loadSummary();
-    } else {
-      setConfiguration(null);
-    }
+    if (projectId) loadSummary();
   }, [projectId]);
 
   return (
     <div className="phase2-page">
-
       <div className="phase2-heading">
         <div>
           <h1>Configuration Summary</h1>
-          <p>
-            Review the saved configuration for your selected project.
-          </p>
+          <p>Review the saved configuration for your selected project.</p>
         </div>
 
         <button
@@ -78,111 +55,55 @@ export default function ConfigurationSummary({ projects = [] }) {
           onClick={loadSummary}
           disabled={!projectId || loading}
         >
-          {loading ? (
-            <LoaderCircle className="spin" size={15} />
-          ) : (
-            <RefreshCw size={15} />
-          )}
-          Refresh
+          <RefreshCw size={15} /> Refresh
         </button>
       </div>
 
       <section className="phase2-section">
-
-        <label
-          className="phase2-label"
-          htmlFor="summary-project"
-        >
-          SELECT PROJECT
-        </label>
+        <label className="phase2-label">SELECT PROJECT</label>
 
         <select
-          id="summary-project"
           className="phase2-select"
           value={projectId}
           onChange={e => setProjectId(e.target.value)}
         >
           <option value="">Choose a project</option>
 
-          {projects.map((project, index) => {
+          {projects.map(project => {
             const id = project.id ?? project.project_id;
 
-            if (id == null) return null;
-
             return (
-              <option key={id ?? index} value={String(id)}>
-                {project.name ||
-                  project.project_name ||
-                  project.repository_name ||
-                  `Project ${id}`}
+              <option key={id} value={String(id)}>
+                {project.name || project.project_name || project.repository_name || `Project ${id}`}
               </option>
             );
           })}
         </select>
-
-        {projects.length === 0 && (
-          <p className="phase2-muted">
-            No projects are available. Connect or clone a project first.
-          </p>
-        )}
-
       </section>
 
       {error && (
-        <div className="phase2-error" role="alert">
-          <AlertCircle size={17} />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {!projectId && projects.length > 0 && (
-        <div className="phase2-state">
-          <ClipboardList size={27} />
-          <strong>Select a project</strong>
-          <span>
-            Choose a project to view its saved configuration.
-          </span>
+        <div className="phase2-error">
+          <AlertCircle size={17} /> {error}
         </div>
       )}
 
       {loading ? (
         <div className="phase2-state">
-          <LoaderCircle className="spin" size={25} />
-          <span>Loading saved configuration...</span>
+          <LoaderCircle className="spin" />
+          Loading saved configuration...
         </div>
       ) : configuration ? (
-
         <section className="phase2-section">
-
           <div className="phase2-section-heading">
-            <div>
-              <h2>Saved project configuration</h2>
-              <p>
-                Current configuration details returned by the backend.
-              </p>
-            </div>
-
+            <h2>Saved project configuration</h2>
             <ClipboardList size={20} />
           </div>
 
           <pre className="phase2-json">
             {JSON.stringify(configuration, null, 2)}
           </pre>
-
         </section>
-
-      ) : projectId && !error ? (
-
-        <div className="phase2-state">
-          <ClipboardList size={27} />
-          <strong>No configuration found</strong>
-          <span>
-            No saved configuration was returned for this project.
-          </span>
-        </div>
-
       ) : null}
-
     </div>
   );
 }

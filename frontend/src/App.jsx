@@ -1,12 +1,12 @@
 
 import { useMemo, useState, useEffect } from "react";
 import {
-  GitBranch, Github, FolderGit2, Search, ChevronDown, ChevronRight,
-  LayoutDashboard, Link2, UserRound, Settings, Check, X, ArrowLeft,
-  ArrowRight, ShieldCheck, LockKeyhole, Globe2, Code2, Star, Clock3,
-  Folder, HardDrive, LoaderCircle, CircleCheck, CircleX, Copy, ExternalLink,
-  RefreshCw, MoreHorizontal, Menu, PanelLeftClose, Sun, Moon,
-  SlidersHorizontal, ClipboardCheck, FileText, Bot, Wrench
+  GitBranch, Github, FolderGit2, Search, ChevronRight,
+  UserRound, Settings, Check, X, ArrowLeft, ArrowRight,
+  ShieldCheck, LockKeyhole, Globe2, Star, Folder, HardDrive,
+  LoaderCircle, CircleCheck, Copy, ExternalLink, RefreshCw,
+  MoreHorizontal, Menu, Sun, Moon, SlidersHorizontal,
+  ClipboardCheck, FileText, Bot, Wrench
 } from "lucide-react";
 
 import { api, normalizeRepository, unwrapList } from "./api";
@@ -16,10 +16,7 @@ import SkillsLibrary from "./SkillsLibrary";
 import ProjectConfiguration from "./ProjectConfiguration";
 import CompatibilityValidation from "./CompatibilityValidation";
 import ConfigurationSummary from "./ConfigurationSummary";
-
-const Icon = ({ children, size = 17, ...props }) => (
-  <span className="icon" {...props}>{children}</span>
-);
+import ProjectOnboarding from "./ProjectOnboarding";
 
 const steps = [
   "Repository validated",
@@ -437,6 +434,15 @@ export default function App() {
     }
   ];
 
+  // Phase 3 navigation
+  const phase3Items = [
+    {
+      id: "onboarding",
+      label: "Project Onboarding",
+      icon: <FileText size={17} />
+    }
+  ];
+
   const isRepositoryPage = [
     "repositories",
     "details",
@@ -531,17 +537,24 @@ export default function App() {
         {/* SIDEBAR */}
         <aside className={`sidebar ${mobileNav ? "show" : ""}`}>
 
+          {/* PHASE 1 */}
           <nav>
             {renderNavigationItems(phase1Items)}
           </nav>
-        
-          <div className="side-label phase2-sidebar-label">
-          </div>
 
-          <nav>  <div className="side-label phase2-sidebar-label">
-            AGENT CONFIGURATION WORKSPACE
-          </div>
+          {/* PHASE 2 */}
+          <nav>
+            <div className="side-label phase2-sidebar-label">
+              <br></br>
+              AGENT CONFIGURATION WORKSPACE
+            </div>
+
             {renderNavigationItems(phase2Items)}
+          </nav>
+
+          {/* PHASE 3 */}
+          <nav>
+            {renderNavigationItems(phase3Items)}
           </nav>
 
           <div className="sidebar-bottom">
@@ -896,6 +909,11 @@ export default function App() {
             <ConfigurationSummary projects={projects} />
           )}
 
+          {/* PHASE 3: PROJECT ONBOARDING */}
+          {page === "onboarding" && (
+            <ProjectOnboarding projects={projects} />
+          )}
+
           {/* ACCOUNT */}
           {page === "account" && (
             <div className="narrow-page">
@@ -1035,18 +1053,18 @@ export default function App() {
                   </div>
 
                   <div>
-                    <strong>{selected.name}</strong>
+                    <strong>{selected?.name}</strong>
                     <span>
-                      {selected.owner} / {selected.name}
+                      {selected?.owner} / {selected?.name}
                     </span>
                   </div>
 
                   <span
                     className={`visibility ${
-                      selected.visibility.toLowerCase()
+                      selected?.visibility?.toLowerCase()
                     }`}
                   >
-                    {selected.visibility}
+                    {selected?.visibility}
                   </span>
                 </div>
 
@@ -1134,7 +1152,7 @@ export default function App() {
                     <FolderGit2 size={18} />
                   </div>
 
-                  <strong>{selected.name}</strong>
+                  <strong>{selected?.name}</strong>
 
                   <span className="state-badge running">
                     <span className="pulse-dot" />
@@ -1147,15 +1165,7 @@ export default function App() {
                 </div>
 
                 <div className="progress-caption">
-                  <span>
-                    {cloneStatusText ||
-                      (progress < 60
-                        ? "Downloading repository…"
-                        : progress < 100
-                          ? "Finalizing project…"
-                          : "Completed")}
-                  </span>
-
+                  <span>{cloneStatusText}</span>
                   <strong>{progress}%</strong>
                 </div>
 
@@ -1237,7 +1247,7 @@ export default function App() {
                 <FolderGit2 size={19} />
 
                 <div>
-                  <strong>{selected.name}</strong>
+                  <strong>{selected?.name}</strong>
                   <span>{destination}\\{folderName}</span>
                 </div>
 
@@ -1304,7 +1314,7 @@ export default function App() {
               <button
                 className="primary-button full"
                 onClick={() => {
-                  setFolderName(`${selected.name}-2`);
+                  setFolderName(`${selected?.name || "project"}-2`);
                   setPage("clone");
                 }}
               >
