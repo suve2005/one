@@ -293,3 +293,72 @@ These IDs are path-derived. Renaming a canonical directory or agent file changes
 ### Verification
 
 Implementation only; no discovery tests, API checks, or runtime checks have been run. Verify during the consolidated final integration stage.
+
+## 13. Slice 4 implementation progress
+
+### Project selections and configuration versioning
+
+Implemented, pending consolidated verification:
+
+- `backend/app/models/selections.py`
+  - Adds `ProjectConfiguration`, `ProjectAgentSelection`, and `ProjectSkillSelection`.
+  - Selection rows store stable toolkit IDs and sort order.
+  - Unique constraints prevent duplicate selected IDs within a project.
+  - Project foreign keys cascade on project deletion.
+  - No `is_selected` column is used.
+
+- `backend/alembic/versions/0003_project_selections.py`
+  - Adds the three selection/configuration tables.
+  - Follows the library migration `0002_library_sync`.
+  - Does not modify earlier migrations.
+
+- `backend/app/schemas/selections.py`
+  - Defines full-set replacement requests and selection responses.
+  - Allows an empty list to clear one selection type.
+  - Rejects duplicate and invalid IDs.
+
+- `backend/app/services/selection_service.py`
+  - Enforces project ownership.
+  - Uses a shared configuration version.
+  - Locks the configuration row during replacement.
+  - Replaces agent and skill selections independently.
+  - Uses atomic database transactions.
+  - Rejects stale updates with a version conflict.
+
+- `backend/app/api/selections.py`
+  - Adds authenticated read and replace endpoints.
+- `backend/app/main.py`
+  - Registers the selection router.
+
+### Selection API
+
+- `GET /api/projects/{project_id}/selections/agents`
+- `PUT /api/projects/{project_id}/selections/agents`
+- `GET /api/projects/{project_id}/selections/skills`
+- `PUT /api/projects/{project_id}/selections/skills`
+
+Replacement request:
+
+    {
+      "item_ids": [
+        "architect",
+        "coder"
+      ],
+      "expected_version": 1
+    }
+
+The response returns the selected IDs, the new configuration version, and
+the configuration update timestamp.
+
+Agent and skill selections share the configuration version but are stored
+and replaced independently. A replacement of one set never deletes the
+other set.
+
+Selection IDs are not checked against the current toolkit catalog during
+replacement. The validation stage reports missing or unavailable definitions
+without silently changing stored selections.
+
+### Verification
+
+Implementation only. No tests, migrations, or runtime checks have been run.
+All verification remains deferred to the final integration and repair stage.

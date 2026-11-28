@@ -1,4 +1,9 @@
 """Database models package."""
+from app.models.selections import (
+    ProjectConfiguration,
+    ProjectAgentSelection,
+    ProjectSkillSelection,
+)
 
 from app.models.project import (
     User,
@@ -14,4 +19,7 @@ __all__ = [
     "Project",
     "CloneJob",
     "LibrarySync",
+    "ProjectConfiguration",
+    "ProjectAgentSelection",
+    "ProjectSkillSelection",
 ]

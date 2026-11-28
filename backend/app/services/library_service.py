@@ -198,6 +198,8 @@ class LibraryService:
 
                 try:
                     self._save_record(commit_hash, mark_synced=True)
+                    from app.services.discovery_service import invalidate_catalog_cache
+                    invalidate_catalog_cache()  
                 except Exception:
                     shutil.rmtree(LIBRARY_PATH, ignore_errors=True)
                     raise
@@ -245,6 +247,8 @@ class LibraryService:
 
             try:
                 self._save_record(commit_hash, mark_synced=True)
+                from app.services.discovery_service import invalidate_catalog_cache
+                invalidate_catalog_cache()
             except Exception:
                 shutil.rmtree(LIBRARY_PATH, ignore_errors=True)
                 moved_new_checkout = False
