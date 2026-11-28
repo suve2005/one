@@ -15,9 +15,8 @@ class Token(BaseModel):
 class TokenData(BaseModel):
     """Token data schema."""
 
-    user_id: Optional[int] = None
+    user_id: Optional[str] = None
     github_id: Optional[int] = None
-
 
 class UserBase(BaseModel):
     """Base user schema."""

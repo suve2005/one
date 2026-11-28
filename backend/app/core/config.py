@@ -32,7 +32,7 @@ VSCODE_PATH = os.getenv(
 )
 PROJECTS_DIR = Path(os.getenv("PROJECTS_DIR", str(BACKEND_DIR / "projects")))
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
-
+SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "")
 
 class Settings:
     def __init__(self) -> None:
@@ -50,6 +50,7 @@ class Settings:
         self.vscode_path = VSCODE_PATH
         self.projects_dir = PROJECTS_DIR
         self.frontend_url = FRONTEND_URL
+        self.session_secret_key = SESSION_SECRET_KEY
 
 
 settings = Settings()

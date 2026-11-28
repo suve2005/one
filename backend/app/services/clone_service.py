@@ -1,28 +1,23 @@
 """Clone service for Git operations and clone job tracking."""
 
-import subprocess
+import base64
 import os
-import signal
-import json
-import time
+import re
+import subprocess
+import shutil
+
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.project import Project, CloneJob
-from app.schemas.github import CloneRequest, CloneResponse
-
-from app.schemas.clone import (
-    CloneJobStatus,
-    CloneJobCreate,
-    CloneJobUpdate,
-    CloneProgressResponse,
-    CloneTriggerResponse,
-)
-from app.database.session import get_db
+from app.database.session import get_db, SessionLocal
+from app.models.project import Project, CloneJob, User
+from app.schemas.clone import CloneTriggerRequest
+from app.services.credential_store import get_github_token
 
 
 class CloneService:
@@ -31,326 +26,315 @@ class CloneService:
     def __init__(self, db: Session):
         self.db = db
 
-    def validate_repo(self, request: CloneRequest) -> bool:
-        """
-        Validate that the repository details are correct.
+    def create_clone(
+        self,
+        request: CloneTriggerRequest,
+        user: User,
+    ) -> tuple[Project, CloneJob]:
+        """Create the project and pending clone job."""
 
-        Args:
-            request: CloneRequest with repository information
+        connection = user.github_connection
 
-        Returns:
-            True if valid, raises HTTPException if not
-        """
-        # Validate basic repo info
-        if not request.repo_owner or not request.repo_name:
+        if not connection:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Repository owner and name are required",
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Connect a GitHub account before cloning repositories",
             )
 
-        if not request.clone_url:
+        try:
+            get_github_token(connection.credential_ref)
+        except (LookupError, ValueError):
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Clone URL is required",
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="GitHub credential unavailable. Reconnect your account.",
             )
 
-        # Validate local path
-        local_path = Path(request.local_path)
-        if local_path.exists() and local_path.is_dir():
-            # Check if it's already a git repo
-            if (local_path / ".git").exists():
-                # It's already a git repo, check if it matches
-                pass  # Could add validation logic here
+        repo_full_name = request.repository_full_name.strip()
 
-        return True
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_full_name):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid GitHub repository name",
+            )
 
-    def check_existing_project(self, request: CloneRequest) -> Optional[Project]:
-        """
-        Check if a project with the same local path already exists.
+        if request.repository_id <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid GitHub repository ID",
+            )
 
-        Args:
-            request: CloneRequest
+        folder_name = request.folder_name.strip()
 
-        Returns:
-            Existing Project if found, None otherwise
-        """
-        return self.db.query(Project).filter(
-            Project.local_path == request.local_path,
-            Project.deleted_at.is_(None)
-        ).first()
+        if (
+            not folder_name
+            or folder_name in (".", "..")
+            or "/" in folder_name
+            or "\\" in folder_name
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid destination folder name",
+            )
 
-    def start_clone_job(
-        self, project_id: int, branch: str = "main"
-    ) -> CloneJob:
-        """Create a new clone job record."""
-        db_job = CloneJob(
-            project_id=project_id,
-            branch=branch,
-            status="pending",
-            progress=0,
+        if not request.destination.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A clone destination is required",
+            )
+
+        target_path = (
+            Path(request.destination).expanduser().resolve() / folder_name
+        ).resolve()
+
+        if target_path.exists():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The clone destination already exists",
+            )
+
+        existing_path = (
+            self.db.query(Project)
+            .filter(
+                func.lower(Project.local_path) == str(target_path).lower()
+            )
+            .first()
         )
 
-        self.db.add(db_job)
-        self.db.commit()
-        self.db.refresh(db_job)
-
-        return db_job
-
-    def update_clone_job(
-        self,
-        job_id: int,
-        status: str,
-        progress: int,
-        error_message: Optional[str] = None,
-        completed_at: Optional[datetime] = None,
-    ) -> CloneJob:
-        """Update clone job status and progress."""
-        job = self.db.query(CloneJob).filter(CloneJob.id == job_id).first()
-        if not job:
+        if existing_path:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Clone job not found",
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A project is already registered at this destination",
             )
 
-        job.status = status
-        job.progress = progress
-        if error_message:
-            job.error_message = error_message
-        if completed_at:
-            job.completed_at = completed_at
-        job.updated_at = datetime.now(timezone.utc)
+        project = (
+            self.db.query(Project)
+            .filter(
+                Project.user_id == user.id,
+                Project.github_repo_id == request.repository_id,
+            )
+            .first()
+        )
 
-        self.db.commit()
-        self.db.refresh(job)
+        if project:
+            active_job = (
+                self.db.query(CloneJob)
+                .filter(
+                    CloneJob.project_id == project.id,
+                    CloneJob.status.in_(["pending", "cloning"]),
+                )
+                .first()
+            )
 
-        return job
+            if active_job:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A clone operation is already active for this repository",
+                )
 
-    def get_clone_job(self, job_id: int) -> Optional[CloneJob]:
-        """Get a clone job by ID."""
-        return self.db.query(CloneJob).filter(CloneJob.id == job_id).first()
+            project.local_path = str(target_path)
+            project.repo_full_name = repo_full_name
+            project.repo_url = f"https://github.com/{repo_full_name}.git"
+            project.github_connection_id = connection.id
 
-    def get_job_by_project(self, project_id: int) -> Optional[CloneJob]:
-        """Get clone job associated with a project."""
+        else:
+            project = Project(
+                user_id=user.id,
+                github_connection_id=connection.id,
+                github_repo_id=request.repository_id,
+                repo_full_name=repo_full_name,
+                repo_url=f"https://github.com/{repo_full_name}.git",
+                local_path=str(target_path),
+            )
+            self.db.add(project)
+            self.db.flush()
+
+        job = CloneJob(
+            project_id=project.id,
+            status="pending",
+            progress=0,
+            current_step="Waiting to start",
+        )
+
+        self.db.add(job)
+
+        try:
+            self.db.commit()
+            self.db.refresh(project)
+            self.db.refresh(job)
+        except Exception:
+            self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Could not register the clone operation",
+            )
+
+        return project, job
+
+    def get_clone_job(
+        self,
+        job_id: UUID,
+        user_id: UUID,
+    ) -> CloneJob | None:
+        """Get a clone job belonging to the specified user."""
+
         return (
             self.db.query(CloneJob)
-            .filter(CloneJob.project_id == project_id)
+            .join(Project)
+            .filter(
+                CloneJob.id == job_id,
+                Project.user_id == user_id,
+            )
+            .first()
+        )
+
+    def get_job_by_project(
+        self,
+        project_id: UUID,
+        user_id: UUID,
+    ) -> CloneJob | None:
+        """Get the latest clone job belonging to the specified user."""
+
+        return (
+            self.db.query(CloneJob)
+            .join(Project)
+            .filter(
+                CloneJob.project_id == project_id,
+                Project.user_id == user_id,
+            )
             .order_by(CloneJob.created_at.desc())
             .first()
         )
 
-    async def execute_clone(
-        self,
-        request: CloneRequest,
-        progress_callback: Optional = None,
-    ) -> Dict[str, Any]:
-        """
-        Execute a Git clone operation.
 
-        Args:
-            request: CloneRequest with clone details
-            progress_callback: Optional callback for progress updates
+def run_clone_job(job_id: UUID) -> None:
+    """Execute a clone job using its own database session."""
 
-        Returns:
-            Dictionary with clone result
-        """
-        job = None
-        existing_project = None
-        project_id = None
+    db = SessionLocal()
+    access_token = None
 
-        try:
-            # Check if project already exists
-            existing_project = self.check_existing_project(request)
-            if existing_project:
-                # Project already exists, mark it as being cloned
-                existing_project.clone_in_progress = True
-                self.db.commit()
-                project_id = existing_project.id
-            else:
-                # Create a new project record first (in pending state)
-                # This is needed before we can create a clone job
-                new_project = Project(
-                    owner=request.repo_owner,
-                    name=request.repo_name,
-                    full_name=f"{request.repo_owner}/{request.repo_name}",
-                    description=None,
-                    private=False,
-                    local_path=request.local_path,  # Will be updated after clone
-                    is_cloned=False,
-                    default_branch=request.default_branch,
-                    github_repo_id=None,
-                    clone_in_progress=True,
-                )
-                self.db.add(new_project)
-                self.db.commit()
-                self.db.refresh(new_project)
-                project_id = new_project.id
+    target_path = None
+    clone_started = False
+    clone_succeeded = False
 
-            # Create clone job after project is ensured to exist
-            job = self.start_clone_job(project_id, request.default_branch)
-            project_id = job.project_id
+    try:
+        job = db.query(CloneJob).filter(CloneJob.id == job_id).first()
 
-            # Determine the target directory
-            local_path = Path(request.local_path).resolve()
-            target_dir = local_path.parent / f"{request.repo_owner}_{request.repo_name}"
-            # Actually use the exact path if directory structure allows
+        if not job:
+            return
 
-            # Ensure parent directory exists
-            local_path.parent.mkdir(parents=True, exist_ok=True)
+        project = job.project
 
-            # Clean target if exists
-            if target_dir.exists():
-                import shutil
-                shutil.rmtree(target_dir)
+        if not project.github_connection:
+            raise LookupError("GitHub connection is no longer available")
 
-            # Execute git clone
-            env = os.environ.copy()
-            # Set up GitHub token if available
-            # Note: In production, handle token securely
-
-            # Clone the repository
-            cmd = [
-                "git",
-                "clone",
-                request.clone_url,
-                str(target_dir),
-            ]
-
-            import httpx
-
-            # Add token to URL if available
-            if request.clone_url.startswith("https://"):
-                # In production, inject a PAT here
-                pass
-
-            # Run clone with progress monitoring
-            process = await self._run_git_clone(cmd, env)
-
-            # Wait for clone to complete and monitor progress
-            # ... progress tracking logic
-
-            # Update job status
-            if process.returncode == 0:
-                # Clone successful
-                self.update_clone_job(
-                    job.id,
-                    status="completed",
-                    progress=100,
-                    completed_at=datetime.now(timezone.utc),
-                )
-
-                # Update project
-                if existing_project:
-                    self.db.query(Project).filter(Project.id == existing_project.id).update(
-                        {
-                            "is_cloned": True,
-                            "local_path": str(target_dir),
-                            "clone_in_progress": False,
-                            "cloned_at": datetime.utcnow(),
-                            "default_branch": request.default_branch,
-                        }
-                    )
-                else:
-                    # Update the project we already created earlier
-                    self.db.query(Project).filter(Project.id == project_id).update(
-                        {
-                            "is_cloned": True,
-                            "local_path": str(target_dir),
-                            "clone_in_progress": False,
-                            "cloned_at": datetime.utcnow(),
-                            "default_branch": request.default_branch,
-                        }
-                    )
-
-                self.db.commit()
-
-                return {
-                    "success": True,
-                    "message": "Repository cloned successfully",
-                    "project_id": project_id,
-                    "local_path": str(target_dir),
-                }
-            else:
-                # Clone failed
-                error_output = process.stderr.decode() if process.stderr else "Unknown error"
-                self.update_clone_job(
-                    job.id,
-                    status="failed",
-                    progress=0,
-                    error_message=error_output[:500] if error_output else "Unknown error",
-                    completed_at=datetime.now(timezone.utc),
-                )
-
-                # Reset project clone_in_progress flag and set clone_error
-                self.db.query(Project).filter(Project.id == project_id).update(
-                    {"clone_in_progress": False, "clone_error": error_output[:500]}
-                )
-
-                self.db.commit()
-
-                return {
-                    "success": False,
-                    "message": f"Clone failed: {error_output[:200]}",
-                    "project_id": project_id,
-                }
-
-        except HTTPException:
-            raise
-        except Exception as e:
-            # Handle unexpected errors
-            import traceback
-            traceback.print_exc()
-
-            # Try to update job status to failed if we have a job
-            if project_id:
-                try:
-                    # Update the job if it was created
-                    if job is not None:
-                        self.update_clone_job(
-                            job.id,
-                            status="failed",
-                            progress=0,
-                            error_message=str(e)[:500],
-                            completed_at=datetime.now(timezone.utc),
-                        )
-                    else:
-                        # If no job exists, create one with the project_id
-                        new_job = self.start_clone_job(project_id)
-                        self.update_clone_job(
-                            new_job.id,
-                            status="failed",
-                            progress=0,
-                            error_message=str(e)[:500],
-                            completed_at=datetime.now(timezone.utc),
-                        )
-                except:
-                    pass
-
-                # Reset project clone_in_progress flag on error
-                try:
-                    self.db.query(Project).filter(
-                        Project.id == project_id
-                    ).update({"clone_in_progress": False})
-                except:
-                    pass
-
-            return {
-                "success": False,
-                "message": f"Clone failed with unexpected error: {str(e)[:200]}",
-                "project_id": project_id,
-            }
-
-    async def _run_git_clone(
-        self, cmd: list, env: dict
-    ) -> subprocess.Popen:
-        """Run git clone command and return process."""
-        return subprocess.Popen(
-            cmd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+        access_token = get_github_token(
+            project.github_connection.credential_ref
         )
 
+        target_path = Path(project.local_path)
 
-def get_clone_service(db: Session = Depends(get_db)) -> CloneService:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+
+        if target_path.exists():
+            raise FileExistsError(
+                "The clone destination already exists"
+            )
+        
+        clone_started = True
+        job.status = "cloning"
+        job.progress = 5
+        job.current_step = "Cloning repository"
+        job.started_at = datetime.now(timezone.utc)
+        db.commit()
+
+        env = os.environ.copy()
+        auth_header = base64.b64encode(
+            f"x-access-token:{access_token}".encode()
+        ).decode()
+
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.extraheader"
+        env["GIT_CONFIG_VALUE_0"] = (
+            f"AUTHORIZATION: basic {auth_header}"
+        )
+        env["GIT_TERMINAL_PROMPT"] = "0"
+
+        result = subprocess.run(
+            [
+                "git",
+                "clone",
+                "--progress",
+                project.repo_url,
+                str(target_path),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=3600,
+            check=False,
+        )
+
+        if result.returncode == 0:
+            clone_succeeded = True
+
+            job.status = "completed"
+            job.progress = 100
+            job.current_step = "Clone completed"
+            job.completed_at = datetime.now(timezone.utc)
+            job.error_message = None
+        else:
+            error_output = (
+                result.stderr or result.stdout or "Git clone failed"
+            )
+
+            if access_token:
+                error_output = error_output.replace(
+                    access_token,
+                    "[REDACTED]",
+                )
+
+            job.status = "failed"
+            job.progress = 0
+            job.current_step = "Clone failed"
+            job.error_message = error_output[:2000]
+            job.completed_at = datetime.now(timezone.utc)
+
+        if clone_started and not clone_succeeded and target_path.exists():
+            shutil.rmtree(target_path, ignore_errors=True)
+        db.commit()
+
+    except Exception as exc:
+        db.rollback()
+
+        if clone_started and not clone_succeeded and target_path is not None:
+            shutil.rmtree(target_path, ignore_errors=True)
+
+        job = db.query(CloneJob).filter(CloneJob.id == job_id).first()
+
+        if job:
+            error_message = str(exc)
+
+            if access_token:
+                error_message = error_message.replace(
+                    access_token,
+                    "[REDACTED]",
+                )
+
+            job.status = "failed"
+            job.progress = 0
+            job.current_step = "Clone failed"
+            job.error_message = error_message[:2000]
+            job.completed_at = datetime.now(timezone.utc)
+
+            db.commit()
+
+    finally:
+        db.close()
+
+
+def get_clone_service(
+    db: Session = Depends(get_db),
+) -> CloneService:
     """Dependency provider for CloneService."""
+
     return CloneService(db)

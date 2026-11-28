@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -14,9 +14,50 @@ from app.core.config import settings
 from app.schemas.auth import GitHubOAuthURL, GitHubUser, Token
 from app.services.auth_service import AuthService, get_auth_service
 from app.database.session import get_db
+from app.services.credential_store import get_github_token
+
+from uuid import UUID
+from app.models.project import User
 
 router = APIRouter()
 
+def get_current_user(
+    access_token: Optional[str] = Cookie(default=None),
+    db: Session = Depends(get_db),
+) -> User:
+    """Resolve the authenticated local user from the session cookie."""
+
+    if not access_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+        )
+
+    token_data = AuthService(db).verify_token(access_token)
+
+    if not token_data or not token_data.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session",
+        )
+
+    try:
+        user_id = UUID(token_data.user_id)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session user ID",
+        )
+
+    user = db.query(User).filter(User.id == user_id).first()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account not found",
+        )
+
+    return user
 
 # In-memory storage for OAuth state (in production, use Redis or database)
 _oauth_states: dict = {}
@@ -44,35 +85,48 @@ def _validate_oauth_state(state: str) -> bool:
 
 def _sign_state(state: str) -> str:
     """Sign state parameter to prevent tampering."""
+    secret = settings.session_secret_key
+
+    if not secret or len(secret) < 32:
+        raise RuntimeError("SESSION_SECRET_KEY is not configured correctly")
+
     signature = hmac.new(
-        settings.db_password.encode(),
+        secret.encode(),
         state.encode(),
         hashlib.sha256,
-    ).hexdigest()[:21]
+    ).hexdigest()
+
     return f"{state}.{signature}"
 
 
 def _verify_signed_state(signed_state: str) -> Optional[str]:
     """Verify signed state and return the original state if valid."""
     try:
+        secret = settings.session_secret_key
+
+        if not secret or len(secret) < 32:
+            return None
+
         parts = signed_state.split(".")
+
         if len(parts) != 2:
             return None
 
         state, signature = parts
-        expected_sig = hmac.new(
-            settings.db_password.encode(),
+
+        expected_signature = hmac.new(
+            secret.encode(),
             state.encode(),
             hashlib.sha256,
-        ).hexdigest()[:21]
+        ).hexdigest()
 
-        if not hmac.compare_digest(signature, expected_sig):
+        if not hmac.compare_digest(signature, expected_signature):
             return None
 
         return state
+
     except Exception:
         return None
-
 
 @router.get("/github/login")
 async def github_login():
@@ -85,29 +139,41 @@ async def github_login():
     query["state"] = _sign_state(original_state)
     redirect_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
+    
 @router.get("/github-url", response_model=GitHubOAuthURL)
 async def get_github_oauth_url():
-    """
-    Get the GitHub OAuth URL for user authorization.
+    """Return an OAuth URL containing the signed state parameter."""
 
-    Returns:
-        GitHubOAuthURL with the authorization URL and signed state parameter
-    """
-    oauth_url, state = get_github_oauth_service().get_oauth_url(settings.github_redirect_uri)
+    oauth_url, original_state = get_github_oauth_service().get_oauth_url(
+        settings.github_redirect_uri
+    )
 
-    # Store state for later validation
-    _store_oauth_state(state)
+    _store_oauth_state(original_state)
 
-    # Return signed state (frontend will pass this back via cookie)
-    return GitHubOAuthURL(url=oauth_url, state=_sign_state(state))
+    signed_state = _sign_state(original_state)
 
+    parts = urlsplit(oauth_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query["state"] = signed_state
+
+    signed_oauth_url = urlunsplit((
+        parts.scheme,
+        parts.netloc,
+        parts.path,
+        urlencode(query),
+        parts.fragment,
+    ))
+
+    return GitHubOAuthURL(
+        url=signed_oauth_url,
+        state=signed_state,
+    )
 
 def get_github_oauth_service() -> AuthService:
     """Helper to get AuthService without DB dependency for OAuth flow."""
     # Simple instance without DB for OAuth URL generation
     from app.core.config import settings
     return AuthService(None)
-
 
 @router.get("/github/callback")
 async def github_oauth_callback(
@@ -116,21 +182,8 @@ async def github_oauth_callback(
     state: str,
     db: Session = Depends(get_db),
 ):
-    """
-    Handle GitHub OAuth callback.
+    """Handle GitHub OAuth callback and establish a local session."""
 
-    This endpoint is called by GitHub after the user authorizes the application.
-    GitHub redirects via HTTP GET with code and state as query parameters.
-
-    Args:
-        request: FastAPI request object
-        code: OAuth authorization code from GitHub
-        state: OAuth state parameter (must match what was generated)
-
-    Returns:
-        Redirect response to frontend with JWT in secure cookie
-    """
-    # Verify signed state
     original_state = _verify_signed_state(state)
     if not original_state:
         raise HTTPException(
@@ -138,7 +191,6 @@ async def github_oauth_callback(
             detail="Invalid or tampered state parameter",
         )
 
-    # Validate state matches what was stored (CSRF protection)
     if not _validate_oauth_state(original_state):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -148,9 +200,8 @@ async def github_oauth_callback(
     auth_service = AuthService(db)
 
     try:
-        # Exchange code for access token
-        token_data = await auth_service.exchange_code_for_token(code)
-        access_token = token_data.get("access_token")
+        oauth_response = await auth_service.exchange_code_for_token(code)
+        access_token = oauth_response.get("access_token")
 
         if not access_token:
             raise HTTPException(
@@ -158,37 +209,37 @@ async def github_oauth_callback(
                 detail="Failed to get access token from GitHub",
             )
 
-        # Get user info from GitHub
         github_user = await auth_service.get_github_user(access_token)
 
-        # Create or update user in database
-        # TODO: Implement user creation/updating logic
-        # For now, just return the token
+        user = auth_service.create_or_update_user(
+            github_user=github_user,
+            access_token=access_token,
+        )
 
-        # Create our internal JWT token
         token = auth_service.create_token(
-            user_id=github_user.id,
+            user_id=str(user.id),
             github_id=github_user.id,
         )
 
-        # Set JWT in HTTP-only cookie and redirect to frontend
-        frontend_url = settings.frontend_url
+        response = RedirectResponse(
+            url=settings.frontend_url,
+            status_code=303,
+        )
 
-        response = RedirectResponse(url=frontend_url, status_code=303)
-
-        # Set secure HTTP-only cookie
         response.set_cookie(
             key="access_token",
             value=token.access_token,
             httponly=True,
-            secure=settings.debug is False,  # Set True in production with HTTPS
+            secure=settings.frontend_url.startswith("https://"),
             samesite="lax",
-            max_age=60 * 60 * 24,  # 24 hours
+            max_age=60 * 60 * 24,
             path="/",
         )
 
         return response
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -198,40 +249,38 @@ async def github_oauth_callback(
 
 @router.get("/github/user", response_model=GitHubUser)
 async def get_current_github_user(
-    token: str,
-    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    """
-    Get the current authenticated GitHub user's information.
+    """Get the authenticated user's GitHub profile."""
 
-    Args:
-        token: Access token from OAuth flow
+    connection = current_user.github_connection
 
-    Returns:
-        GitHubUser with user information
-    """
-    auth_service = AuthService(db)
-
-    # Verify token
-    token_data = auth_service.verify_token(token)
-    if not token_data:
+    if not connection:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
+            detail="GitHub account is not connected",
         )
 
     try:
-        github_user = await auth_service.get_github_user(token)
-        return github_user
-    except Exception as e:
+        access_token = get_github_token(connection.credential_ref)
+    except (LookupError, ValueError):
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get GitHub user: {str(e)}",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="GitHub credential unavailable. Reconnect your account.",
         )
 
+    try:
+        return await AuthService(None).get_github_user(access_token)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unable to retrieve GitHub profile",
+        )
 
 @router.post("/test-token", response_model=GitHubUser)
-async def test_github_token(access_token: str):
+async def test_github_token(
+    access_token: str = Body(..., embed=True),
+):
     """
     Test if a GitHub access token is valid and get user info.
 

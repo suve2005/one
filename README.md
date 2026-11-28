@@ -171,20 +171,23 @@ Once the server is running, interactive API documentation is available:
 ### Authentication
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | /api/auth/github-url | Generate GitHub OAuth authorization URL |
-| POST | /api/auth/github/callback | Exchange OAuth code for token |
-| GET | /api/auth/github/user | Get authenticated GitHub user info |
-| POST | /api/auth/test-token | Test GitHub token validity |
+|---|---|---|
+| GET | `/api/auth/github/login` | Redirect to GitHub OAuth |
+| GET | `/api/auth/github-url` | Generate GitHub OAuth authorization URL |
+| GET | `/api/auth/github/callback` | Handle GitHub OAuth callback |
+| GET | `/api/auth/github/user` | Get authenticated GitHub user information |
+| POST | `/api/auth/test-token` | Test GitHub token validity |
 
 ### GitHub
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | /api/github/repositories | List user's repositories |
-| GET | /api/github/repos/{owner}/{name} | Get repository details |
-| GET | /api/github/user | Get authenticated user info |
-| GET | /api/github/test-connection | Test GitHub connection |
+|---|---|---|
+| GET | `/api/github/me` | Get connected GitHub profile |
+| GET | `/api/github/repositories` | List user's repositories |
+| GET | `/api/github/repositories/{owner}/{name}` | Get repository details |
+| GET | `/api/github/user` | Get authenticated GitHub user information |
+| GET | `/api/github/test-connection` | Test stored GitHub connection |
+| DELETE | `/api/github/connection` | Disconnect GitHub without deleting local projects |
 
 ### Projects
 
@@ -205,6 +208,36 @@ Once the server is running, interactive API documentation is available:
 | GET | /api/clone/status/{job_id} | Get clone job status |
 | GET | /api/clone/project/{project_id}/status | Get project clone status |
 | GET | /api/clone/progress/{job_id} | Get clone progress |
+
+
+### Toolkit Library
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/library/status` | Get toolkit library initialization and sync status |
+| POST | `/api/library/initialize` | Initialize the toolkit library if it does not exist |
+| POST | `/api/library/sync` | Explicitly synchronize the toolkit library |
+
+### Agent and Skill Catalog
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/agents` | List discovered agents |
+| GET | `/api/agents/{agent_id}` | Get agent details |
+| GET | `/api/skills` | List discovered skills |
+| GET | `/api/skills/domains` | List skill domains |
+| GET | `/api/skills/{skill_id}` | Get skill details |
+| GET | `/api/catalog/diagnostics` | Get catalog discovery diagnostics |
+
+### Project Configuration
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/projects/{project_id}/selections/agents` | Get selected agents |
+| PUT | `/api/projects/{project_id}/selections/agents` | Replace selected agents |
+| GET | `/api/projects/{project_id}/selections/skills` | Get selected skills |
+| PUT | `/api/projects/{project_id}/selections/skills` | Replace selected skills |
+| GET | `/api/projects/{project_id}/configuration/validation` | Validate saved project configuration |
 
 ### Health Check
 

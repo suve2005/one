@@ -1,5 +1,25 @@
 """Database models package."""
+from app.models.selections import (
+    ProjectConfiguration,
+    ProjectAgentSelection,
+    ProjectSkillSelection,
+)
 
-from app.models.project import User, Project, CloneJob
+from app.models.project import (
+    User,
+    GitHubConnection,
+    Project,
+    CloneJob,
+)
+from app.models.library import LibrarySync
 
-__all__ = ["User", "Project", "CloneJob"]
+__all__ = [
+    "User",
+    "GitHubConnection",
+    "Project",
+    "CloneJob",
+    "LibrarySync",
+    "ProjectConfiguration",
+    "ProjectAgentSelection",
+    "ProjectSkillSelection",
+]
