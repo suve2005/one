@@ -9,4 +9,4 @@ aiofiles>=23.1.0
 alembic>=1.13.0
 
 python-dotenv>=1.0.0
-
+keyring>=24.0.0

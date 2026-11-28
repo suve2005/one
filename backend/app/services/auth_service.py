@@ -5,6 +5,7 @@ import hashlib
 import json
 import base64
 import hmac
+from datetime import datetime, timezone
 from typing import Optional, Tuple
 from urllib.parse import urlencode
 
@@ -14,6 +15,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.schemas.auth import GitHubOAuthURL, GitHubUser, Token, TokenData
 from app.database.session import get_db
+from app.models.project import User, GitHubConnection
+from app.services.credential_store import store_github_token
 
 
 class AuthService:
@@ -115,12 +118,69 @@ class AuthService:
                     return email.get("email", "")
 
         return ""
+        
+    def create_or_update_user(
+        self,
+        github_user: GitHubUser,
+        access_token: str,
+    ) -> User:
+        """Create or update the local user and their GitHub connection."""
+
+        connection = (
+            self.db.query(GitHubConnection)
+            .filter(GitHubConnection.github_user_id == github_user.id)
+            .first()
+        )
+
+        credential_ref = store_github_token(
+            github_user.id,
+            access_token,
+        )
+
+        try:
+            if connection:
+                user = connection.user
+
+                if user is None:
+                    raise RuntimeError("GitHub connection has no associated user")
+
+                user.display_name = github_user.name or github_user.login
+                user.email = github_user.email or None
+
+                connection.github_username = github_user.login
+                connection.credential_ref = credential_ref
+                connection.connected_at = datetime.now(timezone.utc)
+
+            else:
+                user = User(
+                    display_name=github_user.name or github_user.login,
+                    email=github_user.email or None,
+                )
+                self.db.add(user)
+                self.db.flush()
+
+                connection = GitHubConnection(
+                    user_id=user.id,
+                    github_user_id=github_user.id,
+                    github_username=github_user.login,
+                    credential_ref=credential_ref,
+                )
+                self.db.add(connection)
+
+            self.db.commit()
+            self.db.refresh(user)
+
+            return user
+
+        except Exception:
+            self.db.rollback()
+            raise
 
     def create_token(self, user_id: int, github_id: int = None) -> Token:
         """Create a JWT token for the user."""
         # For simplicity, using a basic token structure
         # In production, use proper JWT with PyJWT
-        payload = {"user_id": user_id, "github_id": github_id}
+        payload = {"user_id": str(user_id), "github_id": github_id}
         payload_b64 = base64.urlsafe_b64encode(
             json.dumps(payload).encode()
         ).decode()

@@ -11,8 +11,51 @@ from app.services.github_service import GitHubService, get_github_service
 from app.services.auth_service import AuthService, get_auth_service
 from app.database.session import get_db
 
+from fastapi import Response
+from app.models.project import User
+from app.api.auth import get_current_user
+from app.services.credential_store import (
+    get_github_token,
+    delete_github_token,
+)
+
 router = APIRouter()
 
+def _get_user_github_token(user: User) -> str:
+    """Retrieve the connected user's GitHub token."""
+
+    connection = user.github_connection
+
+    if not connection:
+        raise HTTPException(
+            status_code=401,
+            detail="GitHub account is not connected",
+        )
+
+    try:
+        return get_github_token(connection.credential_ref)
+    except (LookupError, ValueError):
+        raise HTTPException(
+            status_code=401,
+            detail="GitHub credential is unavailable. Reconnect your account.",
+        )
+
+@router.get("/me", response_model=GitHubUser)
+async def get_current_user_profile(
+    current_user: User = Depends(get_current_user),
+    github_service: GitHubService = Depends(get_github_service),
+):
+    """Return the connected GitHub user's profile."""
+
+    access_token = _get_user_github_token(current_user)
+
+    try:
+        return await github_service.auth_service.get_github_user(access_token)
+    except Exception:
+        raise HTTPException(
+            status_code=401,
+            detail="GitHub authentication failed. Reconnect your account.",
+        )
 
 def get_combined_services(
     db: Session = Depends(get_db),
@@ -23,34 +66,22 @@ def get_combined_services(
 
 @router.get("/repositories", response_model=List[GitHubRepository])
 async def list_repositories(
-    access_token: str = Query(..., description="GitHub OAuth access token"),
+    current_user: User = Depends(get_current_user),
     github_service: GitHubService = Depends(get_github_service),
 ):
-    """
-    List all repositories accessible to the authenticated user.
+    """List repositories using the connected user's stored GitHub credential."""
 
-    Args:
-        access_token: GitHub OAuth access token
-        github_service: GitHub service dependency
-
-    Returns:
-        List of GitHubRepository objects
-    """
-    if not access_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Access token is required",
-        )
+    access_token = _get_user_github_token(current_user)
 
     try:
-        repos = await github_service.get_user_repositories(access_token)
-        return repos
-    except Exception as e:
+        return await github_service.get_user_repositories(access_token)
+    except HTTPException:
+        raise
+    except Exception:
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to fetch repositories: {str(e)}",
+            detail="Failed to fetch GitHub repositories",
         )
-
 
 @router.get("/repositories/{owner}/{name}", response_model=GitHubRepository)
 async def get_repository(
@@ -151,3 +182,22 @@ async def test_github_connection(
             status_code=401,
             detail=f"Connection test failed: {str(e)}",
         )
+
+@router.delete("/connection", status_code=204)
+async def disconnect_github(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Remove the linked GitHub account and its locally stored credential."""
+
+    connection = current_user.github_connection
+
+    if not connection:
+        return Response(status_code=204)
+
+    delete_github_token(connection.credential_ref)
+
+    db.delete(connection)
+    db.commit()
+
+    return Response(status_code=204)
