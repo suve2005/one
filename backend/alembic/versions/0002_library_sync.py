@@ -5,7 +5,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 
-revision = "0002_library_sync"
+revision = "0002_add_library_sync"
 down_revision = "0001_phase1"
 branch_labels = None
 depends_on = None

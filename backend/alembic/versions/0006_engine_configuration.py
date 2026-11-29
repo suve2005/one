@@ -1,8 +1,8 @@
 
 """Add provider credentials and project engine configuration.
 
-Revision ID: 0004_engine_configuration
-Revises: 0003_project_selections
+Revision ID: 0006_engine_configuration
+Revises: 0005_project_integration_files
 """
 
 from alembic import op
@@ -10,8 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 
-revision = "0004_engine_configuration"
-down_revision = "0003_project_selections"
+revision = "0006_engine_configuration"
+down_revision = "0005_project_integration_files"
 branch_labels = None
 depends_on = None
 

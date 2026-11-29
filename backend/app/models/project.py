@@ -2,6 +2,7 @@
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -32,6 +33,7 @@ class User(Base):
     )
     display_name = Column(String(100), nullable=True)
     email = Column(String(255), nullable=True)
+    is_active = Column("is_active", Boolean, nullable=False, server_default=text("true"))
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,
