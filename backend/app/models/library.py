@@ -1,7 +1,9 @@
 """Database model for the shared toolkit library."""
 
-from sqlalchemy import Column, DateTime, String, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from datetime import datetime
+from sqlalchemy import Column, DateTime, String, Boolean, Text, ForeignKey, Index, func, text
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import relationship
 
 from app.database.session import Base
 
@@ -12,7 +14,7 @@ class LibrarySync(Base):
     __tablename__ = "library_sync"
 
     id = Column(
-        UUID(as_uuid=True),
+        postgresql.UUID(as_uuid=True),
         primary_key=True,
         server_default=text("gen_random_uuid()"),
     )

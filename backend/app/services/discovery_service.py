@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from app.services.library_service import LIBRARY_PATH
+from app.services.library_service import LibraryService
 
 
 _CACHE: dict[str, Any] | None = None
@@ -164,8 +164,13 @@ def _parse_skill_frontmatter(
 class DiscoveryService:
     """Build and query an in-memory catalog from the local toolkit."""
 
-    def __init__(self, library_path: Path = LIBRARY_PATH):
-        self.library_path = library_path
+    def __init__(self, library_service: LibraryService | None = None):
+        if library_service is not None:
+            self.library_path = library_service.library_path
+        else:
+            # Fall back to default path from config
+            from app.config.toolkit_config import get_library_path_from_config
+            self.library_path = Path(get_library_path_from_config())
 
     def _build_catalog(self) -> dict[str, Any]:
         """Read canonical files and build a deterministic catalog."""

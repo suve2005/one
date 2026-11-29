@@ -4,8 +4,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import auth, github, projects, clone, library, catalog, selections
+from app.api import validation, settings as settings_router, project_integration
 from app.core.config import settings
-from app.api import validation
 
 app = FastAPI(
     title="AI Engineering Workspace Backend",
@@ -35,6 +35,8 @@ app.include_router(clone.router, prefix="/api/clone", tags=["clone"])
 app.include_router(library.router, prefix="/api/library", tags=["library"])
 app.include_router(catalog.router, tags=["catalog"])
 app.include_router(validation.router, prefix="/api/projects", tags=["Configuration"],)
+app.include_router(settings_router.router, tags=["settings"])
+app.include_router(project_integration.router, prefix="/api/projects", tags=["project-integration"])
 
 @app.get("/health")
 async def health_check():

@@ -13,17 +13,12 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.models.library import LibrarySync
+from app.config.toolkit_config import get_toolkit_path, set_toolkit_path, reset_toolkit_path
 
 
 LIBRARY_KEY = "personal-agent-toolkit"
 LIBRARY_REPOSITORY = (
     "https://github.com/suve2005/personal-agent-toolkit.git"
-)
-LIBRARY_PATH = (
-    Path.home()
-    / ".ai-workspace"
-    / "library"
-    / "personal-agent-toolkit"
 )
 
 _operation_lock = threading.Lock()
@@ -38,6 +33,13 @@ class LibraryService:
 
     def __init__(self, db: Session):
         self.db = db
+        self._toolkit_path = get_toolkit_path()
+        self._library_path = Path(self._toolkit_path)
+
+    @property
+    def library_path(self) -> Path:
+        """Return the library path for backward compatibility."""
+        return self._library_path
 
     def _git(self, args: list[str], cwd: Path | None = None) -> str:
         result = subprocess.run(
@@ -144,6 +146,52 @@ class LibraryService:
 
         return record
 
+    def is_library_available(self) -> bool:
+        """Check if the toolkit library is available and valid.
+
+        Returns:
+            True if the library path exists, is a valid git repository
+            with the expected origin, and has the required directory structure.
+            False otherwise.
+        """
+        if not self._library_path.exists():
+            return False
+
+        try:
+            self._inspect_checkout(self._library_path)
+            # Check for required subdirectories
+            agents_dir = self._library_path / "agents"
+            skills_dir = self._library_path / "skills"
+            return agents_dir.is_dir() and skills_dir.is_dir()
+        except Exception:
+            return False
+
+    def agents_path(self) -> Path:
+        """Return the path to the agents directory in the toolkit.
+
+        Returns:
+            Path to the agents directory.
+
+        Raises:
+            LibraryOperationError: If the library is not available.
+        """
+        if not self.is_library_available():
+            raise LibraryOperationError("Toolkit library is not available")
+        return self._library_path / "agents"
+
+    def skills_base_path(self) -> Path:
+        """Return the path to the skills base directory in the toolkit.
+
+        Returns:
+            Path to the skills directory.
+
+        Raises:
+            LibraryOperationError: If the library is not available.
+        """
+        if not self.is_library_available():
+            raise LibraryOperationError("Toolkit library is not available")
+        return self._library_path / "skills"
+
     def get_status(self) -> dict:
         """Return library state without exposing its local filesystem path."""
 
@@ -153,14 +201,14 @@ class LibraryService:
             .first()
         )
 
-        initialized = LIBRARY_PATH.exists()
+        initialized = self._library_path.exists()
         valid = False
         current_commit = None
         error = None
 
         if initialized:
             try:
-                current_commit = self._inspect_checkout(LIBRARY_PATH)
+                current_commit = self._inspect_checkout(self._library_path)
                 valid = True
             except Exception as exc:
                 error = str(exc)
@@ -185,23 +233,23 @@ class LibraryService:
         temp_root = None
 
         try:
-            if LIBRARY_PATH.exists():
-                commit_hash = self._inspect_checkout(LIBRARY_PATH)
+            if self._library_path.exists():
+                commit_hash = self._inspect_checkout(self._library_path)
                 self._save_record(commit_hash, mark_synced=False)
             else:
-                LIBRARY_PATH.parent.mkdir(parents=True, exist_ok=True)
+                self._library_path.parent.mkdir(parents=True, exist_ok=True)
                 temp_root, checkout, commit_hash = self._clone_temporary(
-                    LIBRARY_PATH.parent
+                    self._library_path.parent
                 )
 
-                checkout.rename(LIBRARY_PATH)
+                checkout.rename(self._library_path)
 
                 try:
                     self._save_record(commit_hash, mark_synced=True)
                     from app.services.discovery_service import invalidate_catalog_cache
-                    invalidate_catalog_cache()  
+                    invalidate_catalog_cache()
                 except Exception:
-                    shutil.rmtree(LIBRARY_PATH, ignore_errors=True)
+                    shutil.rmtree(self._library_path, ignore_errors=True)
                     raise
 
         finally:
@@ -223,16 +271,16 @@ class LibraryService:
         moved_new_checkout = False
 
         try:
-            if not LIBRARY_PATH.exists():
+            if not self._library_path.exists():
                 raise LibraryOperationError(
                     "Initialize the toolkit library before synchronizing it"
                 )
 
-            self._inspect_checkout(LIBRARY_PATH)
+            self._inspect_checkout(self._library_path)
 
             working_tree = self._git(
                 ["status", "--porcelain", "--untracked-files=all"],
-                cwd=LIBRARY_PATH,
+                cwd=self._library_path,
             )
 
             if working_tree:
@@ -242,18 +290,18 @@ class LibraryService:
                 )
 
             temp_root, checkout, commit_hash = self._clone_temporary(
-                LIBRARY_PATH.parent
+                self._library_path.parent
             )
 
             backup_path = (
-                LIBRARY_PATH.parent
+                self._library_path.parent
                 / f".personal-agent-toolkit-backup-{uuid4().hex}"
             )
 
-            LIBRARY_PATH.rename(backup_path)
+            self._library_path.rename(backup_path)
             moved_old_checkout = True
 
-            checkout.rename(LIBRARY_PATH)
+            checkout.rename(self._library_path)
             moved_new_checkout = True
 
             try:
@@ -261,9 +309,9 @@ class LibraryService:
                 from app.services.discovery_service import invalidate_catalog_cache
                 invalidate_catalog_cache()
             except Exception:
-                shutil.rmtree(LIBRARY_PATH, ignore_errors=True)
+                shutil.rmtree(self._library_path, ignore_errors=True)
                 moved_new_checkout = False
-                backup_path.rename(LIBRARY_PATH)
+                backup_path.rename(self._library_path)
                 moved_old_checkout = False
                 raise
 
@@ -273,16 +321,16 @@ class LibraryService:
         except Exception:
             self.db.rollback()
 
-            if moved_new_checkout and LIBRARY_PATH.exists():
-                shutil.rmtree(LIBRARY_PATH, ignore_errors=True)
+            if moved_new_checkout and self._library_path.exists():
+                shutil.rmtree(self._library_path, ignore_errors=True)
 
             if (
                 moved_old_checkout
                 and backup_path
                 and backup_path.exists()
-                and not LIBRARY_PATH.exists()
+                and not self._library_path.exists()
             ):
-                backup_path.rename(LIBRARY_PATH)
+                backup_path.rename(self._library_path)
 
             raise
 

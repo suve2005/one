@@ -5,8 +5,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 
-revision = "0003_project_selections"
-down_revision = "0002_library_sync"
+revision = "0004_project_selections"
+down_revision = "0003_add_agents_skills"
 branch_labels = None
 depends_on = None
 
