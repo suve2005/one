@@ -7,46 +7,117 @@ import {
   KeyRound,
   Eye,
   EyeOff,
-  ChevronDown,
   Check,
   AlertCircle,
   Info,
   Layers,
   Settings2,
   LockKeyhole,
-  RefreshCw
+  RefreshCw,
+  Search,
+  X
 } from "lucide-react";
+
 import { api, unwrapList } from "./api";
 import "./styles.css";
 
+/* =========================================
+   PROVIDER AND MODEL CATALOGUE
+========================================= */
+
 const PROVIDERS = {
-  OpenAI: [
-    "GPT-4o",
-    "GPT-4o mini",
-    "GPT-4.1",
-    "GPT-4.1 mini"
-  ],
-  Google: [
-    "Gemini 2.5 Pro",
-    "Gemini 2.5 Flash",
-    "Gemini 2.0 Flash"
-  ],
-  Anthropic: [
-    "Claude Sonnet",
-    "Claude Haiku",
-    "Claude Opus"
-  ]
+  OpenAI: {
+    models: [
+      "GPT-4.1",
+      "GPT-4.1 mini",
+      "GPT-4.1 nano",
+      "GPT-4o",
+      "GPT-4o mini",
+      "o3",
+      "o4-mini"
+    ]
+  },
+
+  Anthropic: {
+    models: [
+      "Claude Opus 4",
+      "Claude Sonnet 4",
+      "Claude Sonnet 3.7",
+      "Claude Haiku 3.5"
+    ]
+  },
+
+  "Google Gemini": {
+    models: [
+      "Gemini 2.5 Pro",
+      "Gemini 2.5 Flash",
+      "Gemini 2.5 Flash-Lite",
+      "Gemini 2.0 Flash"
+    ]
+  },
+
+  xAI: {
+    models: [
+      "Grok 3",
+      "Grok 3 Mini",
+      "Grok 2"
+    ]
+  },
+
+  DeepSeek: {
+    models: [
+      "DeepSeek V3",
+      "DeepSeek R1",
+      "DeepSeek Chat",
+      "DeepSeek Reasoner"
+    ]
+  },
+
+  Mistral: {
+    models: [
+      "Mistral Large",
+      "Mistral Small",
+      "Codestral",
+      "Ministral 8B"
+    ]
+  },
+
+  Groq: {
+    models: [
+      "Llama 3.3 70B",
+      "Llama 3.1 8B",
+      "DeepSeek R1 Distill",
+      "Qwen 2.5"
+    ]
+  },
+
+  Ollama: {
+    models: [
+      "Llama 3.3",
+      "Llama 3.2",
+      "Mistral",
+      "Gemma 3",
+      "Qwen 2.5",
+      "DeepSeek R1"
+    ]
+  },
+
+  OpenRouter: {
+    models: [
+      "OpenAI GPT-4o",
+      "Anthropic Claude Sonnet",
+      "Google Gemini Flash",
+      "DeepSeek R1",
+      "Meta Llama 3.3"
+    ]
+  }
 };
 
-const DEFAULT_AGENTS = [
-  { id: "supervisor", name: "Supervisor Agent", description: "Coordinates agent activities and workflows." },
-  { id: "monitoring", name: "Monitoring Agent", description: "Monitors project activity and system events." },
-  { id: "document", name: "Document Agent", description: "Processes and analyses project documents." },
-  { id: "investigation", name: "Investigation Agent", description: "Investigates issues and identifies causes." },
-  { id: "risk", name: "Risk Assessment Agent", description: "Evaluates risks and potential impacts." },
-  { id: "decision", name: "Decision Agent", description: "Supports decisions using available information." },
-  { id: "action", name: "Action Agent", description: "Coordinates configured actions." }
-];
+const PROVIDER_NAMES = Object.keys(PROVIDERS);
+
+/* =========================================
+   AGENT HELPERS
+========================================= */
 
 function getAgentId(agent, index) {
   return String(
@@ -54,7 +125,7 @@ function getAgentId(agent, index) {
     agent.agent_id ??
     agent.name ??
     agent.agent_name ??
-    index
+    `agent-${index}`
   );
 }
 
@@ -67,32 +138,73 @@ function getAgentName(agent) {
   );
 }
 
+function getAgentDescription(agent) {
+  return (
+    agent.description ||
+    agent.details ||
+    "Configure the AI engine for this agent."
+  );
+}
+
 function getModels(provider) {
-  return PROVIDERS[provider] || [];
+  return PROVIDERS[provider]?.models || [];
 }
 
 function createAssignment(provider = "OpenAI") {
   return {
     provider,
     model: getModels(provider)[0] || "",
-    apiKey: ""
+    apiKey: "",
+    showKey: false
   };
 }
 
-export default function Engine({ projects = [], onNavigate }) {
+function getCredentialStatus(apiKey) {
+  return apiKey?.trim()
+    ? "Key entered · Not tested"
+    : "Not configured";
+}
+
+/* =========================================
+   MAIN ENGINE COMPONENT
+========================================= */
+
+export default function Engine({
+  projects = [],
+  onNavigate
+}) {
+  /* SHARED CONFIGURATION */
+
   const [mode, setMode] = useState("shared");
+
   const [provider, setProvider] = useState("OpenAI");
-  const [model, setModel] = useState("GPT-4o");
+
+  const [model, setModel] = useState(
+    getModels("OpenAI")[0]
+  );
+
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
 
+  /* INDIVIDUAL AGENT CONFIGURATION */
+
   const [agents, setAgents] = useState([]);
   const [assignments, setAssignments] = useState({});
+
+  /* LOADING AND ERRORS */
+
   const [loadingAgents, setLoadingAgents] = useState(true);
   const [agentError, setAgentError] = useState("");
 
+  /* PAGE STATE */
+
   const [notice, setNotice] = useState("");
   const [selectedProject, setSelectedProject] = useState("");
+  const [agentSearch, setAgentSearch] = useState("");
+
+  /* =========================================
+     LOAD AGENTS
+  ========================================= */
 
   useEffect(() => {
     let cancelled = false;
@@ -103,6 +215,7 @@ export default function Engine({ projects = [], onNavigate }) {
 
       try {
         const result = await api.agents();
+
         const items = unwrapList(result, [
           "agents",
           "items",
@@ -113,17 +226,24 @@ export default function Engine({ projects = [], onNavigate }) {
 
         setAgents(items);
 
-        const initial = {};
+        setAssignments(current => {
+          const updated = { ...current };
 
-        items.forEach((agent, index) => {
-          initial[getAgentId(agent, index)] = createAssignment();
+          items.forEach((agent, index) => {
+            const id = getAgentId(agent, index);
+
+            if (!updated[id]) {
+              updated[id] = createAssignment();
+            }
+          });
+
+          return updated;
         });
 
-        setAssignments(initial);
       } catch (error) {
         if (!cancelled) {
           setAgentError(
-            error.message ||
+            error?.message ||
             "Unable to load the available agents."
           );
         }
@@ -141,37 +261,85 @@ export default function Engine({ projects = [], onNavigate }) {
     };
   }, []);
 
-  const projectOptions = useMemo(
-    () => projects.map(project => ({
-      id: String(project.id ?? project.project_id ?? ""),
-      name:
-        project.name ||
-        project.project_name ||
-        project.repository_name ||
-        "Unnamed project"
-    })).filter(project => project.id),
-    [projects]
-  );
+  /* =========================================
+     PROJECT OPTIONS
+  ========================================= */
+
+  const projectOptions = useMemo(() => {
+    return projects
+      .map(project => ({
+        id: String(
+          project.id ??
+          project.project_id ??
+          ""
+        ),
+        name:
+          project.name ||
+          project.project_name ||
+          project.repository_name ||
+          "Unnamed project"
+      }))
+      .filter(project => project.id);
+  }, [projects]);
+
+  /* =========================================
+     AGENT SEARCH
+  ========================================= */
+
+  const filteredAgents = useMemo(() => {
+    const search = agentSearch.trim().toLowerCase();
+
+    if (!search) return agents;
+
+    return agents.filter(agent => {
+      const name = getAgentName(agent).toLowerCase();
+
+      const description =
+        getAgentDescription(agent).toLowerCase();
+
+      return (
+        name.includes(search) ||
+        description.includes(search)
+      );
+    });
+  }, [agents, agentSearch]);
+
+  /* =========================================
+     SHARED PROVIDER SELECTION
+  ========================================= */
+
+  const handleProviderChange = value => {
+    setProvider(value);
+
+    // Automatically select the first model
+    // belonging to the selected provider.
+    setModel(getModels(value)[0] || "");
+  };
+
+  /* =========================================
+     INDIVIDUAL PROVIDER AND MODEL SELECTION
+  ========================================= */
 
   const updateAssignment = (id, field, value) => {
     setAssignments(current => {
-      const existing = current[id] || createAssignment();
+      const existing =
+        current[id] || createAssignment();
 
       if (field === "provider") {
-        const models = getModels(value);
-
         return {
           ...current,
+
           [id]: {
             ...existing,
             provider: value,
-            model: models[0] || ""
+            model: getModels(value)[0] || ""
           }
         };
       }
 
       return {
         ...current,
+
         [id]: {
           ...existing,
           [field]: value
@@ -180,25 +348,135 @@ export default function Engine({ projects = [], onNavigate }) {
     });
   };
 
-  const handleProviderChange = value => {
-    setProvider(value);
-    setModel(getModels(value)[0] || "");
+  const toggleAgentKey = id => {
+    setAssignments(current => {
+      const existing =
+        current[id] || createAssignment();
+
+      return {
+        ...current,
+
+        [id]: {
+          ...existing,
+          showKey: !existing.showKey
+        }
+      };
+    });
   };
 
+  /* =========================================
+     REFRESH AGENTS
+  ========================================= */
+
+  const handleRefreshAgents = async () => {
+    setLoadingAgents(true);
+    setAgentError("");
+
+    try {
+      const result = await api.agents();
+
+      const items = unwrapList(result, [
+        "agents",
+        "items",
+        "data"
+      ]);
+
+      setAgents(items);
+
+      setAssignments(current => {
+        const updated = { ...current };
+
+        items.forEach((agent, index) => {
+          const id = getAgentId(agent, index);
+
+          if (!updated[id]) {
+            updated[id] = createAssignment();
+          }
+        });
+
+        return updated;
+      });
+
+    } catch (error) {
+      setAgentError(
+        error?.message ||
+        "Unable to refresh agents."
+      );
+    } finally {
+      setLoadingAgents(false);
+    }
+  };
+
+  /* =========================================
+     SAVE CONFIGURATION PREVIEW
+  ========================================= */
+
   const handleSave = () => {
+    if (mode === "shared") {
+      if (!provider || !model) {
+        setNotice(
+          "Please select a provider and model."
+        );
+        return;
+      }
+
+      setNotice(
+        "Configuration validated in preview mode. Backend saving and secure credential storage are not connected yet. Nothing has been saved."
+      );
+
+      return;
+    }
+
+    if (agents.length === 0) {
+      setNotice(
+        "There are no agents available to configure."
+      );
+      return;
+    }
+
+    const invalidAssignment = agents.some(
+      (agent, index) => {
+        const id = getAgentId(agent, index);
+        const assignment = assignments[id];
+
+        return (
+          !assignment?.provider ||
+          !assignment?.model
+        );
+      }
+    );
+
+    if (invalidAssignment) {
+      setNotice(
+        "Please select a provider and model for every agent."
+      );
+      return;
+    }
+
     setNotice(
-      "Configuration is currently in preview mode. Backend engine configuration and secure credential endpoints are not available yet. Nothing has been saved."
+      "Individual assignments validated in preview mode. Backend saving is not connected yet. Nothing has been saved."
     );
   };
+
+  /* =========================================
+     TEST CONNECTION PREVIEW
+  ========================================= */
 
   const handleTest = () => {
     setNotice(
-      "Connection testing is not available yet because the backend does not currently provide an AI provider testing endpoint."
+      "Connection testing is not available yet. A backend provider-testing endpoint is required to verify API credentials."
     );
   };
 
+  /* =========================================
+     RENDER
+  ========================================= */
+
   return (
     <div className="engine-page">
+
+      {/* PAGE HEADER */}
+
       <div className="engine-heading">
         <div>
           <div className="engine-eyebrow">
@@ -217,21 +495,27 @@ export default function Engine({ projects = [], onNavigate }) {
         </div>
       </div>
 
+      {/* PREVIEW NOTICE */}
+
       <div className="engine-notice">
         <Info size={18} />
 
         <div>
           <strong>Configuration preview</strong>
+
           <p>
-            You can explore and prepare your engine settings here.
-            Saving configurations, securely storing credentials and
-            testing provider connections require backend integration.
+            Select AI providers, models and agent assignments.
+            Provider connections, secure credential storage and
+            saving require backend integration.
           </p>
         </div>
       </div>
 
+      {/* PROJECT SELECTION */}
+
       {projectOptions.length > 0 && (
         <section className="engine-card engine-project-card">
+
           <div className="engine-section-heading">
             <div className="engine-section-icon">
               <Layers size={19} />
@@ -239,7 +523,10 @@ export default function Engine({ projects = [], onNavigate }) {
 
             <div>
               <h2>Project</h2>
-              <p>Select the project whose agents you want to configure.</p>
+
+              <p>
+                Select the project you are preparing configuration for.
+              </p>
             </div>
           </div>
 
@@ -256,22 +543,33 @@ export default function Engine({ projects = [], onNavigate }) {
                   setSelectedProject(event.target.value)
                 }
               >
-                <option value="">Select a project</option>
+                <option value="">
+                  Select a project
+                </option>
 
                 {projectOptions.map(project => (
-                  <option key={project.id} value={project.id}>
+                  <option
+                    key={project.id}
+                    value={project.id}
+                  >
                     {project.name}
                   </option>
                 ))}
               </select>
-
-              <ChevronDown size={16} />
             </div>
+
+            <p className="engine-security-hint">
+              Project selection is a frontend preview setting.
+              It does not yet load project-specific assignments.
+            </p>
           </div>
         </section>
       )}
 
+      {/* ASSIGNMENT MODE */}
+
       <section className="engine-card">
+
         <div className="engine-section-heading">
           <div className="engine-section-icon">
             <Settings2 size={19} />
@@ -279,6 +577,7 @@ export default function Engine({ projects = [], onNavigate }) {
 
           <div>
             <h2>Engine assignment mode</h2>
+
             <p>
               Choose how AI engines are assigned to your agents.
             </p>
@@ -286,6 +585,7 @@ export default function Engine({ projects = [], onNavigate }) {
         </div>
 
         <div className="engine-mode-grid">
+
           <button
             type="button"
             className={`engine-mode-option ${
@@ -343,105 +643,173 @@ export default function Engine({ projects = [], onNavigate }) {
               </span>
             )}
           </button>
+
         </div>
       </section>
 
+      {/* =====================================
+          SHARED ENGINE MODE
+      ===================================== */}
+
       {mode === "shared" ? (
-        <section className="engine-card">
-          <div className="engine-section-heading">
-            <div className="engine-section-icon">
-              <Cpu size={19} />
+
+        <>
+
+          {/* PROVIDER BUTTONS */}
+
+          <section className="engine-card">
+
+            <div className="engine-section-heading">
+              <div className="engine-section-icon">
+                <Cpu size={19} />
+              </div>
+
+              <div>
+                <h2>Available AI providers</h2>
+
+                <p>
+                  Click a provider to select the engine for all agents.
+                </p>
+              </div>
             </div>
 
-            <div>
-              <h2>Shared AI engine</h2>
-              <p>
-                These settings represent the common engine configuration
-                for all agents.
-              </p>
-            </div>
-          </div>
+            <div className="engine-provider-grid">
 
-          <div className="engine-form-grid">
-            <div className="engine-field">
-              <label htmlFor="shared-provider">
-                AI PROVIDER
-              </label>
-
-              <div className="engine-select-wrap">
-                <select
-                  id="shared-provider"
-                  value={provider}
-                  onChange={event =>
-                    handleProviderChange(event.target.value)
+              {PROVIDER_NAMES.map(item => (
+                <button
+                  type="button"
+                  key={item}
+                  className={`engine-provider-item ${
+                    provider === item ? "selected" : ""
+                  }`}
+                  onClick={() =>
+                    handleProviderChange(item)
                   }
                 >
-                  {Object.keys(PROVIDERS).map(item => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
 
-                <ChevronDown size={16} />
+                  <div className="engine-provider-top">
+
+                    <div className="engine-provider-icon">
+                      <Cpu size={19} />
+                    </div>
+
+                    {provider === item && (
+                      <Check size={18} />
+                    )}
+
+                  </div>
+
+                  <strong>{item}</strong>
+
+                  <span className="engine-provider-model-count">
+                    {getModels(item).length} listed models
+                  </span>
+
+                </button>
+              ))}
+
+            </div>
+
+            <p className="engine-security-hint">
+              These are frontend catalogue entries. They do not
+              indicate an active provider connection.
+            </p>
+
+          </section>
+
+          {/* MODEL BUTTONS */}
+
+          <section className="engine-card">
+
+            <div className="engine-section-heading">
+              <div className="engine-section-icon">
+                <Layers size={19} />
+              </div>
+
+              <div>
+                <h2>Select model</h2>
+
+                <p>
+                  Choose a model from {provider}.
+                </p>
               </div>
             </div>
 
-            <div className="engine-field">
-              <label htmlFor="shared-model">
-                MODEL
-              </label>
+            <div className="engine-model-grid">
 
-              <div className="engine-select-wrap">
-                <select
-                  id="shared-model"
-                  value={model}
-                  onChange={event => setModel(event.target.value)}
+              {getModels(provider).map(item => (
+                <button
+                  type="button"
+                  key={item}
+                  className={`engine-model-button ${
+                    model === item ? "selected" : ""
+                  }`}
+                  onClick={() => setModel(item)}
                 >
-                  {getModels(provider).map(item => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+                  {item}
 
-                <ChevronDown size={16} />
+                  {model === item && (
+                    <Check size={15} />
+                  )}
+                </button>
+              ))}
+
+            </div>
+
+            <div className="engine-assignment-summary">
+
+              <div className="engine-summary-icon">
+                <Bot size={18} />
               </div>
+
+              <div>
+                <strong>Shared engine assignment</strong>
+
+                <p>
+                  {loadingAgents
+                    ? "Loading agent information..."
+                    : `${agents.length} agents will use ${provider} · ${model} when shared assignment is implemented.`}
+                </p>
+              </div>
+
             </div>
-          </div>
 
-          <div className="engine-assignment-summary">
-            <div className="engine-summary-icon">
-              <Bot size={18} />
+            <div className="engine-divider" />
+
+            {/* SHARED API KEY */}
+
+            <CredentialField
+              value={apiKey}
+              onChange={setApiKey}
+              show={showKey}
+              onToggle={() =>
+                setShowKey(value => !value)
+              }
+              label="SHARED PROVIDER API KEY"
+            />
+
+            <div className="engine-security-hint">
+              <LockKeyhole size={14} />
+
+              <span>
+                {getCredentialStatus(apiKey)}.
+                The key is held only in temporary page state.
+                It is not transmitted or saved.
+              </span>
             </div>
 
-            <div>
-              <strong>Shared across all agents</strong>
-              <p>
-                Every configured agent will use {provider} · {model}
-                when this mode is implemented by the backend.
-              </p>
-            </div>
-          </div>
+          </section>
 
-          <div className="engine-divider" />
+        </>
 
-          <CredentialField
-            value={apiKey}
-            onChange={setApiKey}
-            show={showKey}
-            onToggle={() => setShowKey(value => !value)}
-            label="SHARED PROVIDER API KEY"
-          />
-
-          <p className="engine-security-hint">
-            <LockKeyhole size={14} />
-            The key is held only in this page's temporary state.
-            It is not transmitted or saved.
-          </p>
-        </section>
       ) : (
+
+        /* =====================================
+           INDIVIDUAL ENGINE MODE
+        ===================================== */
+
         <section className="engine-card">
+
           <div className="engine-section-heading">
             <div className="engine-section-icon">
               <Bot size={19} />
@@ -449,26 +817,90 @@ export default function Engine({ projects = [], onNavigate }) {
 
             <div>
               <h2>Individual agent assignments</h2>
+
               <p>
-                Choose a provider and model separately for each agent.
+                Select a provider and model separately for each agent.
               </p>
             </div>
           </div>
 
+          {/* AGENT SEARCH */}
+
+          <div className="engine-agent-toolbar">
+
+            <div className="engine-agent-search">
+              <Search size={17} />
+
+              <input
+                type="text"
+                value={agentSearch}
+                onChange={event =>
+                  setAgentSearch(event.target.value)
+                }
+                placeholder="Search agents..."
+                aria-label="Search agents"
+              />
+
+              {agentSearch && (
+                <button
+                  type="button"
+                  onClick={() => setAgentSearch("")}
+                  aria-label="Clear search"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="engine-secondary-button"
+              onClick={handleRefreshAgents}
+              disabled={loadingAgents}
+            >
+              <RefreshCw
+                size={15}
+                className={
+                  loadingAgents ? "engine-spin" : ""
+                }
+              />
+
+              Refresh agents
+            </button>
+
+          </div>
+
+          {/* LOADING */}
+
           {loadingAgents ? (
+
             <div className="engine-loading">
-              <RefreshCw className="engine-spin" size={19} />
+              <RefreshCw
+                className="engine-spin"
+                size={19}
+              />
+
               Loading agents...
             </div>
+
           ) : agentError ? (
+
+            /* ERROR */
+
             <div className="engine-inline-warning">
               <AlertCircle size={17} />
               <span>{agentError}</span>
             </div>
+
           ) : agents.length === 0 ? (
+
+            /* EMPTY STATE */
+
             <div className="engine-empty">
               <Bot size={25} />
+
               <strong>No agents available</strong>
+
               <p>
                 Add agents to your Agent Library before configuring
                 individual engine assignments.
@@ -484,141 +916,269 @@ export default function Engine({ projects = [], onNavigate }) {
                 </button>
               )}
             </div>
+
+          ) : filteredAgents.length === 0 ? (
+
+            <div className="engine-empty">
+              <Search size={24} />
+
+              <strong>No matching agents</strong>
+
+              <p>
+                Try another search term.
+              </p>
+            </div>
+
           ) : (
+
+            /* AGENT CARDS */
+
             <div className="engine-agent-list">
-              {agents.map((agent, index) => {
-                const id = getAgentId(agent, index);
+
+              {filteredAgents.map(agent => {
+
+                const originalIndex = agents.indexOf(agent);
+
+                const id = getAgentId(
+                  agent,
+                  originalIndex
+                );
+
                 const assignment =
                   assignments[id] || createAssignment();
 
                 return (
-                  <article className="engine-agent-item" key={id}>
+
+                  <article
+                    className="engine-agent-item"
+                    key={id}
+                  >
+
+                    {/* AGENT HEADER */}
+
                     <div className="engine-agent-top">
+
                       <div className="engine-agent-avatar">
                         <Bot size={19} />
                       </div>
 
                       <div className="engine-agent-info">
-                        <strong>{getAgentName(agent)}</strong>
+
+                        <strong>
+                          {getAgentName(agent)}
+                        </strong>
+
                         <span>
-                          {agent.description ||
-                            "Configure the AI engine for this agent."}
+                          {getAgentDescription(agent)}
                         </span>
+
                       </div>
 
                       <span className="engine-agent-status">
                         Configurable
                       </span>
+
                     </div>
 
-                    <div className="engine-form-grid">
-                      <div className="engine-field">
-                        <label htmlFor={`provider-${id}`}>
-                          PROVIDER
-                        </label>
+                    {/* PROVIDER BUTTONS */}
 
-                        <div className="engine-select-wrap">
-                          <select
-                            id={`provider-${id}`}
-                            value={assignment.provider}
-                            onChange={event =>
-                              updateAssignment(
-                                id,
-                                "provider",
-                                event.target.value
-                              )
-                            }
-                          >
-                            {Object.keys(PROVIDERS).map(item => (
-                              <option key={item} value={item}>
-                                {item}
-                              </option>
-                            ))}
-                          </select>
-
-                          <ChevronDown size={16} />
-                        </div>
-                      </div>
+                    <div className="engine-agent-engine-selection">
 
                       <div className="engine-field">
-                        <label htmlFor={`model-${id}`}>
-                          MODEL
+
+                        <label>
+                          SELECT PROVIDER
                         </label>
 
-                        <div className="engine-select-wrap">
-                          <select
-                            id={`model-${id}`}
-                            value={assignment.model}
-                            onChange={event =>
-                              updateAssignment(
-                                id,
-                                "model",
-                                event.target.value
-                              )
-                            }
-                          >
-                            {getModels(assignment.provider).map(item => (
-                              <option key={item} value={item}>
-                                {item}
-                              </option>
-                            ))}
-                          </select>
+                        <div className="engine-provider-button-grid">
 
-                          <ChevronDown size={16} />
+                          {PROVIDER_NAMES.map(item => (
+                            <button
+                              type="button"
+                              key={item}
+                              className={`engine-choice-button ${
+                                assignment.provider === item
+                                  ? "selected"
+                                  : ""
+                              }`}
+                              onClick={() =>
+                                updateAssignment(
+                                  id,
+                                  "provider",
+                                  item
+                                )
+                              }
+                            >
+
+                              {item}
+
+                              {assignment.provider === item && (
+                                <Check size={14} />
+                              )}
+
+                            </button>
+                          ))}
+
                         </div>
+
                       </div>
+
+                      {/* MODEL BUTTONS */}
+
+                      <div className="engine-field">
+
+                        <label>
+                          SELECT MODEL
+                        </label>
+
+                        <div className="engine-model-grid">
+
+                          {getModels(assignment.provider).map(item => (
+                            <button
+                              type="button"
+                              key={item}
+                              className={`engine-model-button ${
+                                assignment.model === item
+                                  ? "selected"
+                                  : ""
+                              }`}
+                              onClick={() =>
+                                updateAssignment(
+                                  id,
+                                  "model",
+                                  item
+                                )
+                              }
+                            >
+
+                              {item}
+
+                              {assignment.model === item && (
+                                <Check size={15} />
+                              )}
+
+                            </button>
+                          ))}
+
+                        </div>
+
+                      </div>
+
                     </div>
+
+                    {/* INDIVIDUAL API KEY */}
 
                     <div className="engine-field engine-agent-key">
+
                       <label htmlFor={`key-${id}`}>
                         API KEY
                       </label>
 
-                      <input
-                        id={`key-${id}`}
-                        type="password"
-                        autoComplete="new-password"
-                        value={assignment.apiKey}
-                        placeholder="Enter provider API key"
-                        onChange={event =>
-                          updateAssignment(
-                            id,
-                            "apiKey",
-                            event.target.value
-                          )
-                        }
-                      />
+                      <div className="engine-password-wrap">
+
+                        <KeyRound size={16} />
+
+                        <input
+                          id={`key-${id}`}
+                          type={
+                            assignment.showKey
+                              ? "text"
+                              : "password"
+                          }
+                          autoComplete="new-password"
+                          value={assignment.apiKey}
+                          placeholder="Enter provider API key"
+                          onChange={event =>
+                            updateAssignment(
+                              id,
+                              "apiKey",
+                              event.target.value
+                            )
+                          }
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleAgentKey(id)
+                          }
+                          aria-label={
+                            assignment.showKey
+                              ? "Hide API key"
+                              : "Show API key"
+                          }
+                        >
+                          {assignment.showKey
+                            ? <EyeOff size={17} />
+                            : <Eye size={17} />
+                          }
+                        </button>
+
+                      </div>
+
+                      <div className="engine-security-hint">
+                        <LockKeyhole size={14} />
+
+                        <span>
+                          {getCredentialStatus(
+                            assignment.apiKey
+                          )}
+                        </span>
+                      </div>
+
                     </div>
+
                   </article>
+
                 );
               })}
+
             </div>
+
           )}
 
-          <p className="engine-security-hint">
+          <div className="engine-security-hint">
             <LockKeyhole size={14} />
-            Credentials are temporary page state only. They are not
-            sent to the backend or persisted.
-          </p>
+
+            <span>
+              Credentials remain in temporary frontend state.
+              They are not transmitted or persisted.
+            </span>
+          </div>
+
         </section>
+
       )}
 
+      {/* =====================================
+          SECURITY INFORMATION
+      ===================================== */}
+
       <section className="engine-security-card">
+
         <div className="engine-security-icon">
           <ShieldCheck size={21} />
         </div>
 
         <div>
           <h3>Credential security</h3>
+
           <p>
-            Production credential management should store provider
-            secrets securely on the backend. Saved credentials should
-            never be returned to the browser as readable values.
+            Provider API keys are sensitive credentials.
+            A production implementation should send them securely
+            to the backend, store them using protected secret storage
+            and never return readable saved credentials to the browser.
           </p>
         </div>
+
       </section>
 
+      {/* =====================================
+          ACTION BUTTONS
+      ===================================== */}
+
       <div className="engine-actions">
+
         <button
           type="button"
           className="engine-test-button"
@@ -636,11 +1196,20 @@ export default function Engine({ projects = [], onNavigate }) {
           <Check size={17} />
           Save configuration
         </button>
+
       </div>
 
+      {/* ACTION NOTICE */}
+
       {notice && (
-        <div className="engine-action-notice" role="status">
+
+        <div
+          className="engine-action-notice"
+          role="status"
+        >
+
           <Info size={17} />
+
           <span>{notice}</span>
 
           <button
@@ -650,11 +1219,18 @@ export default function Engine({ projects = [], onNavigate }) {
           >
             ×
           </button>
+
         </div>
+
       )}
+
     </div>
   );
 }
+
+/* =========================================
+   SHARED CREDENTIAL INPUT
+========================================= */
 
 function CredentialField({
   value,
@@ -664,12 +1240,15 @@ function CredentialField({
   label
 }) {
   return (
+
     <div className="engine-field">
+
       <label htmlFor="shared-engine-key">
         {label}
       </label>
 
       <div className="engine-password-wrap">
+
         <KeyRound size={17} />
 
         <input
@@ -677,18 +1256,28 @@ function CredentialField({
           type={show ? "text" : "password"}
           autoComplete="new-password"
           value={value}
-          onChange={event => onChange(event.target.value)}
+          onChange={event =>
+            onChange(event.target.value)
+          }
           placeholder="Enter provider API key"
         />
 
         <button
           type="button"
           onClick={onToggle}
-          aria-label={show ? "Hide API key" : "Show API key"}
+          aria-label={
+            show ? "Hide API key" : "Show API key"
+          }
         >
-          {show ? <EyeOff size={17} /> : <Eye size={17} />}
+          {show
+            ? <EyeOff size={17} />
+            : <Eye size={17} />
+          }
         </button>
+
       </div>
+
     </div>
+
   );
 }
