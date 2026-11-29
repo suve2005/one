@@ -6,58 +6,20 @@ from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Optional
 
-from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.security import get_current_user
 from app.schemas.auth import GitHubOAuthURL, GitHubUser, Token
 from app.services.auth_service import AuthService, get_auth_service
 from app.database.session import get_db
 from app.services.credential_store import get_github_token
 
-from uuid import UUID
 from app.models.project import User
 
 router = APIRouter()
-
-def get_current_user(
-    access_token: Optional[str] = Cookie(default=None),
-    db: Session = Depends(get_db),
-) -> User:
-    """Resolve the authenticated local user from the session cookie."""
-
-    if not access_token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-        )
-
-    token_data = AuthService(db).verify_token(access_token)
-
-    if not token_data or not token_data.user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired session",
-        )
-
-    try:
-        user_id = UUID(token_data.user_id)
-    except (ValueError, TypeError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid session user ID",
-        )
-
-    user = db.query(User).filter(User.id == user_id).first()
-
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account not found",
-        )
-
-    return user
 
 # In-memory storage for OAuth state (in production, use Redis or database)
 _oauth_states: dict = {}

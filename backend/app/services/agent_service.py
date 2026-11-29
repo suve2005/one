@@ -172,7 +172,11 @@ class AgentService:
             section_text = section_text[:100 + next_section.start()]
 
         # Extract bullet points
-        bullets = re.findall(r"[-*]\s*(.+?)(?:\n[-*]|\n##|$)", section_text, re.DOTALL)
+        bullets = re.findall(
+            r"^[ \t]*[-*][ \t]+(.+?)(?=^[ \t]*[-*][ \t]+|^##[ \t]+|\Z)",
+            section_text,
+            re.MULTILINE | re.DOTALL,
+        )
         return [b.strip() for b in bullets if b.strip()]
 
     def _extract_numbered_section(self, content: str, section_name: str) -> List[str]:
@@ -190,7 +194,11 @@ class AgentService:
             section_text = section_text[:100 + next_section.start()]
 
         # Extract numbered items
-        items = re.findall(r"^[0-9]+\.\s*(.+?)(?:\n[0-9]|\n##|$)", section_text, re.MULTILINE | re.DOTALL)
+        items = re.findall(
+            r"^[ \t]*[0-9]+\.[ \t]+(.+?)(?=^[ \t]*[0-9]+\.[ \t]+|^##[ \t]+|\Z)",
+            section_text,
+            re.MULTILINE | re.DOTALL,
+        )
         return [i.strip() for i in items if i.strip()]
 
     def _extract_skills_section(self, content: str) -> List[str]:

@@ -32,7 +32,11 @@ class Agent(Base):
     is_active = Column(Boolean, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     updated_at = Column(DateTime(timezone=True), nullable=True)
-    library_sync_id = Column(UUID(as_uuid=True), nullable=False)
+    library_sync_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("library_sync.id"),
+        nullable=False,
+    )
 
     library_sync = relationship("LibrarySync", backref="agents")
     agent_skills = relationship("AgentSkillDependency", backref="agent")
@@ -70,7 +74,11 @@ class Skill(Base):
     category = Column(String(100), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     updated_at = Column(DateTime(timezone=True), nullable=True)
-    library_sync_id = Column(UUID(as_uuid=True), nullable=False)
+    library_sync_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("library_sync.id"),
+        nullable=False,
+    )
 
     library_sync = relationship("LibrarySync", backref="skills")
     agent_skills = relationship("AgentSkillDependency", backref="skill")

@@ -272,7 +272,7 @@ class TestAgentServiceIntegration:
             with patch.object(service, "is_library_available", return_value=True):
                 result = service.agents_path()
                 assert isinstance(result, Path)
-                assert str(result).endswith("/toolkit/path/agents")
+                assert result == Path("/toolkit/path") / "agents"
 
     def test_agent_service_handles_unavailable_library(self):
         """AgentService should handle unavailable library gracefully."""
@@ -322,7 +322,7 @@ class TestSkillServiceIntegration:
             with patch.object(service, "is_library_available", return_value=True):
                 result = service.skills_base_path()
                 assert isinstance(result, Path)
-                assert str(result).endswith("/toolkit/path/skills")
+                assert result == Path("/toolkit/path") / "skills"
 
     def test_skill_service_handles_unavailable_library(self):
         """SkillService should handle unavailable library gracefully."""

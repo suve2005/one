@@ -15,27 +15,25 @@ import pytest
 # the services __init__.py which has database session dependencies
 # that require psycopg which may not be installed in test environment
 
-# First, mock the config import that vs code service depends on
-from unittest.mock import MagicMock
+# Load the service relative to this test file, not a developer-specific path.
+import importlib.util
 mock_config = MagicMock()
 mock_config.settings.vscode_path = None
-
-sys.modules['app.core.config'] = mock_config
-
-# Now load the vscode_service module directly from file
-import importlib.util
-vscode_spec = importlib.util.spec_from_file_location(
-    "vscode_service",
-    "/Users/suvethicanvaigunthan/Desktop/repositories/one/backend/app/services/vscode_service.py"
-)
-vscode_module = importlib.util.module_from_spec(vscode_spec)
-
-# Mock the core.config import in the module's namespace before execution
-sys.modules['app.core.config'] = mock_config
-
-# Execute the module
-vscode_spec.loader.exec_module(vscode_module)
-
+_config_was_loaded = "app.core.config" in sys.modules
+_previous_config = sys.modules.get("app.core.config")
+sys.modules["app.core.config"] = mock_config
+try:
+    vscode_service_path = Path(__file__).resolve().parents[1] / "app" / "services" / "vscode_service.py"
+    vscode_spec = importlib.util.spec_from_file_location("vscode_service", str(vscode_service_path))
+    if vscode_spec is None or vscode_spec.loader is None:
+        raise ImportError("Could not load VS Code service module from repository path")
+    vscode_module = importlib.util.module_from_spec(vscode_spec)
+    vscode_spec.loader.exec_module(vscode_module)
+finally:
+    if _config_was_loaded:
+        sys.modules["app.core.config"] = _previous_config
+    else:
+        sys.modules.pop("app.core.config", None)
 VSCodeService = vscode_module.VSCodeService
 _is_vscode_executable = vscode_module._is_vscode_executable
 _get_darwin_vscode_path = vscode_module._get_darwin_vscode_path
@@ -209,7 +207,8 @@ class TestVSCodeService:
                     run_mock.return_value = MagicMock(returncode=0, stdout="1.0.0\n")
                     service = VSCodeService()
                     result = service.get_vscode_path()
-                    assert str(result) == "/usr/bin/code"
+                    # Compare Path objects: string separators follow the host OS.
+                    assert result == Path("/usr/bin/code")
 
     def test_is_installed_returns_true_when_vscode_found(self):
         """Test is_installed returns True when VS Code is found."""
@@ -233,7 +232,8 @@ class TestVSCodeService:
             )
             service = VSCodeService()
             with patch.object(service, "get_vscode_path", return_value=Path("/usr/bin/code")):
-                assert service.get_version() == "1.50.0\n661626d\n"
+                # The service intentionally strips trailing whitespace.
+                assert service.get_version() == "1.50.0\n661626d"
 
     def test_get_version_returns_none_on_failure(self):
         """Test get_version returns None when version check fails."""
@@ -291,19 +291,25 @@ class TestOpenFolder:
                     assert "VS Code is not installed" in str(exc_info.value)
 
     def test_macos_fallback_to_open_command(self):
-        """Test macOS fallback to open command when CLI not found."""
+        """Test macOS fallback to the open command when the CLI is not found."""
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            folder_path = tmp_path / "some_folder"
+            folder_path = Path(tmp) / "some_folder"
             folder_path.mkdir()
 
             service = VSCodeService()
-            # Mock get_vscode_path to raise, then mock the open command fallback
-            with patch.object(service, 'get_vscode_path', side_effect=FileNotFoundError):
-                with patch.object(subprocess, 'run') as run_mock:
-                    run_mock.return_value = MagicMock(returncode=0)
-                    result = service.open_folder(str(folder_path))
-                    assert result is True
+            with patch("platform.system", return_value="Darwin"):
+                with patch.object(service, "get_vscode_path", side_effect=FileNotFoundError):
+                    with patch.object(subprocess, "Popen") as popen_mock:
+                        process = MagicMock()
+                        process.poll.return_value = None
+                        popen_mock.return_value = process
+                        with patch("time.sleep"):
+                            result = service.open_folder(str(folder_path))
+
+            assert result is True
+            command = popen_mock.call_args.args[0]
+            assert command[:3] == ["open", "-a", "Visual Studio Code"]
+            assert command[3] == str(folder_path.resolve())
 
     def test_succeeds_when_vscode_found_and_executed(self):
         """Test open_folder succeeds when VS Code is found and launched."""
@@ -328,46 +334,41 @@ class TestMissingVscodeInstallation:
     """Tests for missing VS Code installation scenarios."""
 
     def test_handles_missing_vscode_gracefully_macos(self):
-        """Test graceful handling of missing VS Code on macOS."""
+        """Report a launch failure when the macOS open command is unavailable."""
         service = VSCodeService()
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            folder_path = tmp_path / "some_folder"
+            folder_path = Path(tmp) / "some_folder"
             folder_path.mkdir()
 
-            with patch("shutil.which", return_value=None):
-                with patch("pathlib.Path.exists", return_value=False):
-                    with patch.object(subprocess, 'run') as run_mock:
-                        # open command also fails
-                        run_mock.side_effect = subprocess.SubprocessError("open failed")
-                        with pytest.raises(FileNotFoundError):
+            with patch("platform.system", return_value="Darwin"):
+                with patch.object(service, "get_vscode_path", side_effect=FileNotFoundError):
+                    with patch.object(subprocess, "Popen", side_effect=FileNotFoundError("open not found")):
+                        with pytest.raises(RuntimeError, match="Failed to launch VS Code"):
                             service.open_folder(str(folder_path))
 
     def test_handles_missing_vscode_gracefully_windows(self):
-        """Test graceful handling of missing VS Code on Windows."""
+        """Test missing VS Code handling on Windows without hiding the test folder."""
         service = VSCodeService()
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            folder_path = tmp_path / "some_folder"
+            folder_path = Path(tmp) / "some_folder"
             folder_path.mkdir()
 
             with patch("platform.system", return_value="Windows"):
                 with patch("shutil.which", return_value=None):
-                    with patch("pathlib.Path.exists", return_value=False):
+                    with patch.object(vscode_module, "_is_vscode_executable", return_value=False):
                         with pytest.raises(FileNotFoundError):
                             service.open_folder(str(folder_path))
 
     def test_handles_missing_vscode_gracefully_linux(self):
-        """Test graceful handling of missing VS Code on Linux."""
+        """Test missing VS Code handling on Linux without hiding the test folder."""
         service = VSCodeService()
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            folder_path = tmp_path / "some_folder"
+            folder_path = Path(tmp) / "some_folder"
             folder_path.mkdir()
 
             with patch("platform.system", return_value="Linux"):
                 with patch("shutil.which", return_value=None):
-                    with patch("pathlib.Path.exists", return_value=False):
+                    with patch.object(vscode_module, "_is_vscode_executable", return_value=False):
                         with pytest.raises(FileNotFoundError):
                             service.open_folder(str(folder_path))
 
@@ -587,48 +588,43 @@ class TestMacOSFallbackHandling:
     """Tests for macOS fallback open command handling."""
 
     def test_macos_fallback_uses_visual_studio_code_app_name(self):
-        """Test that macOS fallback uses correct app name 'Visual Studio Code'."""
+        """Test that macOS fallback launches the correct app with the folder."""
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            folder_path = tmp_path / "some_folder"
+            folder_path = Path(tmp) / "some_folder"
             folder_path.mkdir()
 
             service = VSCodeService()
-            with patch.object(service, 'get_vscode_path', side_effect=FileNotFoundError):
-                with patch.object(subprocess, 'run') as run_mock:
-                    run_mock.return_value = MagicMock(returncode=0)
-                    result = service.open_folder(str(folder_path))
-                    assert result is True
-                    # Verify the open command was called with correct args
-                    run_mock.assert_called_once()
-                    call_args = run_mock.call_args[0][0]
-                    assert call_args[0] == "open"
-                    assert call_args[1] == "-a"
-                    assert call_args[2] == "Visual Studio Code"
+            with patch("platform.system", return_value="Darwin"):
+                with patch.object(service, "get_vscode_path", side_effect=FileNotFoundError):
+                    with patch.object(subprocess, "Popen") as popen_mock:
+                        process = MagicMock()
+                        process.poll.return_value = None
+                        popen_mock.return_value = process
+                        with patch("time.sleep"):
+                            result = service.open_folder(str(folder_path))
+
+            assert result is True
+            popen_mock.assert_called_once()
+            command = popen_mock.call_args.args[0]
+            assert command[0:3] == ["open", "-a", "Visual Studio Code"]
+            assert command[3] == str(folder_path.resolve())
 
 
 class TestWindowsPathDetection:
     """Tests for Windows-specific path detection."""
 
     def test_windows_expands_environment_variables(self, tmp_path):
-        """Test that Windows paths with environment variables are expanded."""
-        # Create a fake code.exe in a temp directory
-        fake_exe = tmp_path / "code.exe"
-        fake_exe.write_text("fake exe")
-        os.chmod(fake_exe, 0o755)
+        """Test that %APPDATA% in a Windows executable path is expanded."""
+        appdata = tmp_path / "AppData" / "Roaming"
+        expected_exe = appdata / "Code" / "bin" / "code.exe"
 
-        with patch.dict(os.environ, {"LOCALAPPDATA": str(tmp_path)}):
-            with patch.object(subprocess, 'run') as mock_run:
-                # Create a mock that will succeed
-                def side_effect_func(*args, **kwargs):
-                    mock_result = MagicMock()
-                    mock_result.returncode = 0
-                    mock_result.stdout = "1.0.0"
-                    return mock_result
+        with patch.dict(os.environ, {"APPDATA": str(appdata), "LOCALAPPDATA": str(tmp_path)}):
+            with patch("shutil.which", return_value=None):
+                def is_expected_executable(path):
+                    return Path(path) == expected_exe
 
-                with patch("shutil.which", return_value=None):
-                    with patch("pathlib.Path.exists", return_value=True):
-                        mock_run.side_effect = side_effect_func
-                        result = _get_windows_vscode_path()
-                        # Should find the executable
-                        assert result is not None or mock_run.called
+                with patch.object(vscode_module, "_is_vscode_executable", side_effect=is_expected_executable):
+                    result = _get_windows_vscode_path()
+
+        assert result == expected_exe
+

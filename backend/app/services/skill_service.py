@@ -238,8 +238,22 @@ class SkillService:
         else:
             result["skill_type"] = "prompt"
 
-        # Extract capabilities (bullet points from content)
-        result["capabilities"] = self._extract_capabilities(content)
+        # Prefer explicitly declared YAML capabilities; fall back to Markdown.
+        manifest_capabilities = frontmatter.get("capabilities")
+        if isinstance(manifest_capabilities, list):
+            result["capabilities"] = [
+                capability.strip()
+                for capability in manifest_capabilities
+                if isinstance(capability, str) and capability.strip()
+            ]
+        elif isinstance(manifest_capabilities, str):
+            result["capabilities"] = [
+                capability.strip()
+                for capability in manifest_capabilities.split(",")
+                if capability.strip()
+            ]
+        else:
+            result["capabilities"] = self._extract_capabilities(content)
 
         # Dependencies are only parsed if explicitly declared
         if frontmatter.get("depends_on"):

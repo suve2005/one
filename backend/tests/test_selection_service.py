@@ -454,24 +454,24 @@ class TestOptimisticLocking:
         self, selection_service, test_project, test_user, db_session
     ):
         """SelectionVersionConflict should contain the current version."""
-        # Make a change
+        # Capture the version before the first update.
+        initial = selection_service.get_selections(
+            test_project.id,
+            test_user.id,
+            "agents",
+        )
+        stale_version = initial["version"]
+
+        # Make a change, advancing the shared project configuration version.
         selection_service.replace_selections(
             test_project.id,
             test_user.id,
             "agents",
             ["agent-1"],
-            expected_version=1,
+            expected_version=stale_version,
         )
 
-        # Get current version
-        result = selection_service.get_selections(
-            test_project.id,
-            test_user.id,
-            "agents",
-        )
-        stale_version = result["version"]
-
-        # Try to use stale version
+        # Reusing the earlier version must now be rejected.
         with pytest.raises(SelectionVersionConflict) as exc_info:
             selection_service.replace_selections(
                 test_project.id,
@@ -481,7 +481,7 @@ class TestOptimisticLocking:
                 expected_version=stale_version,
             )
 
-        # Current version should be higher than stale
+        # Current version should be higher than stale.
         assert exc_info.value.current_version > stale_version
 
     def test_concurrent_updates_detected(

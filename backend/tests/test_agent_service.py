@@ -262,11 +262,12 @@ class TestGetAgent:
 
     def test_get_agent_returns_none_when_library_unavailable(self, db_session):
         """Should return None when library is not available."""
-        with patch.object(LibraryService, "is_library_available", return_value=False):
-            service = AgentService(db_session, MagicMock())
-            agent = service.get_agent("architect")
+        library_service = MagicMock()
+        library_service.is_library_available.return_value = False
+        service = AgentService(db_session, library_service)
+        agent = service.get_agent("architect")
 
-            assert agent is None
+        assert agent is None
 
 
 # =============================================================================
@@ -555,22 +556,22 @@ class TestGetProjectAgentSelections:
     ):
         """Should return selections ordered by sort_order, then created_at."""
         # Add selections with specific order
-        selection1 = AgentSelectionCreate(agent_id="first")
+        selection1 = AgentSelectionCreate(agent_id="architect")
         agent_service.add_agent_selection(str(test_project.id), selection1)
 
-        selection2 = AgentSelectionCreate(agent_id="second")
+        selection2 = AgentSelectionCreate(agent_id="coder")
         agent_service.add_agent_selection(str(test_project.id), selection2)
 
         # Update sort orders
         from app.schemas.agents import AgentSelectionUpdate
-        agent_service.update_agent_selection(str(test_project.id), "first", AgentSelectionUpdate(sort_order=5))
-        agent_service.update_agent_selection(str(test_project.id), "second", AgentSelectionUpdate(sort_order=0))
+        agent_service.update_agent_selection(str(test_project.id), "architect", AgentSelectionUpdate(sort_order=5))
+        agent_service.update_agent_selection(str(test_project.id), "coder", AgentSelectionUpdate(sort_order=0))
 
         result = agent_service.get_project_agent_selections(str(test_project.id))
 
-        # second should come first due to lower sort_order
-        assert result[0].agent_id == "second"
-        assert result[1].agent_id == "first"
+        # coder should come first due to lower sort_order
+        assert result[0].agent_id == "coder"
+        assert result[1].agent_id == "architect"
 
 
 # =============================================================================
