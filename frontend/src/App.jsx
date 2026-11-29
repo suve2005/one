@@ -98,6 +98,11 @@ export default function App() {
   const [mobileNav, setMobileNav] = useState(false);
   const [notice, setNotice] = useState("");
 
+  // VS Code integration state
+  const [clonedProjectId, setClonedProjectId] = useState(null);
+  const [openingVSCode, setOpeningVSCode] = useState(false);
+  const [vscodeError, setVscodeError] = useState("");
+
   const [theme, setTheme] = useState(() => {
     try {
       return localStorage.getItem("ai-workspace-theme") || "dark";
@@ -214,7 +219,6 @@ export default function App() {
 
         if (cancelled) return;
 
-        // Backend returns CloneProgressResponse directly.
         const job = result?.job || result?.data || result;
 
         const value = Number(
@@ -263,11 +267,57 @@ export default function App() {
             const latestProjects = await api.projects();
 
             if (!cancelled) {
-              setProjects(
-                unwrapList(
-                  latestProjects,
-                  ["projects", "items", "data"]
-                )
+              const updatedProjects = unwrapList(
+                latestProjects,
+                ["projects", "items", "data"]
+              );
+
+              setProjects(updatedProjects);
+
+              const normalizePath = value =>
+                String(value || "")
+                  .replaceAll("/", "\\")
+                  .replace(/\\+$/, "")
+                  .toLowerCase();
+
+              const expectedPath = normalizePath(
+                `${destination}\\${folderName}`
+              );
+
+              const expectedRepository = String(
+                selected?.full_name ||
+                `${selected?.owner || ""}/${selected?.name || ""}`
+              ).toLowerCase();
+
+              // First try matching the exact cloned folder path.
+              const clonedProject = updatedProjects.find(project => {
+                const projectPath = normalizePath(
+                  project?.local_path ||
+                  project?.path ||
+                  project?.destination
+                );
+
+                return (
+                  projectPath &&
+                  projectPath === expectedPath
+                );
+              }) || updatedProjects.find(project => {
+                const repositoryName = String(
+                  project?.repository_full_name ||
+                  project?.full_name ||
+                  ""
+                ).toLowerCase();
+
+                return (
+                  repositoryName &&
+                  repositoryName === expectedRepository
+                );
+              });
+
+              setClonedProjectId(
+                clonedProject?.id ??
+                clonedProject?.project_id ??
+                null
               );
             }
           } catch (refreshError) {
@@ -331,7 +381,13 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [cloneState, cloneJobId]);
+  }, [
+    cloneState,
+    cloneJobId,
+    destination,
+    folderName,
+    selected
+  ]);
 
   // Repository filtering
   const filteredRepos = useMemo(() => {
@@ -376,6 +432,9 @@ export default function App() {
       setApiError("");
       setErrorText("");
       setProgress(0);
+
+      setClonedProjectId(null);
+      setVscodeError("");
 
       setCloneStatusText("Submitting clone request…");
       setCloneJobId(null);
@@ -442,6 +501,42 @@ export default function App() {
       setCloneJobStatus("failed");
       setCloneState("error");
       setPage("error");
+    }
+  };
+
+  // Open the cloned project in VS Code
+  const openInVSCode = async () => {
+    if (
+      clonedProjectId === null ||
+      clonedProjectId === undefined ||
+      clonedProjectId === ""
+    ) {
+      setVscodeError(
+        "The cloned project ID is not available. Refresh the project list and try again."
+      );
+      return;
+    }
+
+    try {
+      setOpeningVSCode(true);
+      setVscodeError("");
+      setNotice("");
+
+      const result = await api.openProjectInVSCode(
+        clonedProjectId
+      );
+
+      setNotice(
+        result?.message ||
+        "The request to open this project in VS Code was submitted."
+      );
+    } catch (error) {
+      setVscodeError(
+        error?.message ||
+        "Unable to open the project in VS Code."
+      );
+    } finally {
+      setOpeningVSCode(false);
     }
   };
 
@@ -1321,7 +1416,8 @@ export default function App() {
               <h1>Repository cloned</h1>
 
               <p className="muted">
-                Your project is ready locally.
+                Your project has been cloned successfully and is ready
+                for the next stage of configuration.
               </p>
 
               <div className="result-path">
@@ -1338,9 +1434,9 @@ export default function App() {
                     navigator.clipboard?.writeText(
                       `${destination}\\${folderName}`
                     );
-
-                    setNotice("Path copied.");
+                    setNotice("Project path copied.");
                   }}
+                  title="Copy project path"
                 >
                   <Copy size={16} />
                 </button>
@@ -1348,13 +1444,42 @@ export default function App() {
 
               <button
                 className="primary-button full"
-                onClick={() =>
-                  setNotice(
-                    "Open-in-editor requires the desktop application or backend integration."
-                  )
-                }
+                onClick={openInVSCode}
+                disabled={openingVSCode || !clonedProjectId}
               >
-                Open in VS Code <ExternalLink size={16} />
+                {openingVSCode ? (
+                  <>
+                    <LoaderCircle size={16} className="spin" />
+                    Opening VS Code...
+                  </>
+                ) : (
+                  <>
+                    <ExternalLink size={16} />
+                    Open in VS Code
+                  </>
+                )}
+              </button>
+
+              {!clonedProjectId && (
+                <p className="form-hint">
+                  <LoaderCircle size={14} className="spin" />
+                  Retrieving the cloned project details...
+                </p>
+              )}
+
+              {vscodeError && (
+                <div className="notice warning">
+                  <ShieldCheck size={17} />
+                  <span>{vscodeError}</span>
+                </div>
+              )}
+
+              <button
+                className="secondary-button full"
+                onClick={() => setPage("onboarding")}
+              >
+                Continue to Project Onboarding
+                <ArrowRight size={16} />
               </button>
 
               <button
