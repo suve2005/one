@@ -63,3 +63,5 @@ Thumbs.db
 uv.toml
 
 node_modules/
+
+/temp

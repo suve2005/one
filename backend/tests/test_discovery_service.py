@@ -8,6 +8,7 @@ This test module verifies:
 - Cache invalidation
 """
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -68,6 +69,9 @@ def toolkit_repo_path(tmp_path):
         "architect.md": """# Architect Agent
 
 ## 1. Identity
+
+The Architect Agent is an AI coding orchestrator that coordinates design
+and implementation work across the toolkit.
 
 **Name:** Architect Agent
 
@@ -224,6 +228,14 @@ def discovery_service(library_service):
     return DiscoveryService(library_service)
 
 
+@pytest.fixture(autouse=True)
+def clear_discovery_catalog_cache():
+    """Keep catalog cache isolated across tests."""
+    invalidate_catalog_cache()
+    yield
+    invalidate_catalog_cache()
+
+
 # =============================================================================
 # Tests for LibraryNotReadyError
 # =============================================================================
@@ -368,6 +380,7 @@ class TestGetAgent:
 
         # Description should be extracted from the first paragraph after Identity
         assert result["description"] is not None
+        assert "AI coding orchestrator" in result["description"]
 
 
 # =============================================================================
@@ -387,19 +400,24 @@ class TestListSkills:
         assert "catalog_revision" in result
 
     def test_list_skills_with_domain_filter(self, discovery_service):
-        """Should filter skills by domain when provided."""
-        result = discovery_service.list_skills(domain="requirements-planning")
+        """Should filter skills by numbered domain when provided."""
+        result = discovery_service.list_skills(domain="01-requirements-planning")
 
-        assert all(skill["domain_id"] == "requirements-planning" for skill in result["items"])
+        assert result["total"] == 1
+        assert len(result["items"]) == 1
+        assert all(
+            skill["domain_id"] == "01-requirements-planning"
+            for skill in result["items"]
+        )
 
     def test_list_skills_domain_id_format(self, discovery_service):
-        """Should have properly formatted domain_id."""
+        """Should preserve numbered directory names as domain IDs."""
         result = discovery_service.list_skills()
 
+        assert result["total"] == 6
         for skill in result["items"]:
-            if skill["domain_id"]:
-                # Domain ID should not have leading number prefix
-                assert not skill["domain_id"].startswith(("0", "1"))
+            assert skill["domain_id"]
+            assert re.match(r"^\d{2}-", skill["domain_id"])
 
 
 # =============================================================================
@@ -411,7 +429,9 @@ class TestGetSkill:
 
     def test_get_skill_returns_correct_structure(self, discovery_service):
         """Should return dict with all expected fields."""
-        result = discovery_service.get_skill("requirements-planning/requirements-planning-skill")
+        result = discovery_service.get_skill(
+            "01-requirements-planning/requirements-planning-skill"
+        )
 
         assert "id" in result
         assert "name" in result
@@ -423,9 +443,11 @@ class TestGetSkill:
 
     def test_get_skill_with_existing_skill(self, discovery_service):
         """Should return correct data for existing skill."""
-        result = discovery_service.get_skill("requirements-planning/requirements-planning-skill")
+        result = discovery_service.get_skill(
+            "01-requirements-planning/requirements-planning-skill"
+        )
 
-        assert result["id"] == "requirements-planning/requirements-planning-skill"
+        assert result["id"] == "01-requirements-planning/requirements-planning-skill"
         assert "Requirements" in result["name"]
 
     def test_get_skill_raises_for_nonexistent_skill(self, discovery_service):
@@ -454,14 +476,18 @@ class TestListDomains:
         result = discovery_service.list_domains()
 
         assert isinstance(result["domains"], list)
-        assert len(result["domains"]) == 6  # We created 6 test domains
+        assert len(result["domains"]) == 7
+
+        domain_by_id = {domain["id"]: domain for domain in result["domains"]}
+        assert "07-debugging" in domain_by_id
+        assert domain_by_id["07-debugging"]["skill_count"] == 0
 
         for domain in result["domains"]:
             assert "id" in domain
             assert "name" in domain
             assert "skill_count" in domain
             assert isinstance(domain["skill_count"], int)
-            assert domain["skill_count"] >= 1
+            assert re.match(r"^\d{2}-", domain["id"])
 
     def test_domains_are_sorted_by_id(self, discovery_service):
         """Should return domains sorted by id."""
@@ -489,23 +515,28 @@ class TestGetDiagnostics:
     def test_get_diagnostics_catches_malformed_frontmatter(self, discovery_service):
         """Should report diagnostics for skills with malformed frontmatter."""
         result = discovery_service.get_diagnostics()
+        skills = discovery_service.list_skills()
 
-        # Our test skill without frontmatter should generate a diagnostic
-        diagnostic_found = False
-        for diag in result["diagnostics"]:
-            if diag.get("item_type") == "skill":
-                diagnostic_found = True
-                break
+        malformed_id = "07-debugging/simple-debug-skill"
+        skill_diagnostics = [
+            diag
+            for diag in result["diagnostics"]
+            if diag.get("item_type") == "skill"
+            and diag.get("item_id") == malformed_id
+        ]
 
-        # The skill without frontmatter should trigger a diagnostic
-        # But since it has frontmatter, this test verifies the structure
+        assert skill_diagnostics
+        assert any(
+            "frontmatter" in diag.get("message", "").casefold()
+            for diag in skill_diagnostics
+        )
+        assert skills["total"] == 6
+        assert malformed_id not in [skill["id"] for skill in skills["items"]]
 
     def test_get_diagnostics_empty_for_clean_catalog(self, discovery_service):
-        """Should return empty diagnostics list for valid catalog."""
+        """Should return a diagnostics list even when most definitions are valid."""
         result = discovery_service.get_diagnostics()
 
-        # Our test repo has valid agents, so diagnostics should be minimal
-        # (The skill without frontmatter might produce a diagnostic)
         assert isinstance(result["diagnostics"], list)
 
 
@@ -516,17 +547,16 @@ class TestGetDiagnostics:
 class TestInvalidateCatalogCache:
     """Tests for cache invalidation."""
 
-    def test_invalidate_catalog_cache_clears_cache(self, discovery_service):
+    def test_invalidate_catalog_cache_clears_cache(
+        self, discovery_service, library_service
+    ):
         """Should clear the global cache."""
-        # Build the catalog
         result1 = discovery_service.list_agents()
         assert result1["total"] == 3
 
-        # Invalidate cache
         invalidate_catalog_cache()
 
-        # Create new discovery service and verify it rebuilds
-        new_service = DiscoveryService(discovery_service.library_service)
+        new_service = DiscoveryService(library_service)
         result2 = new_service.list_agents()
 
         assert result2["total"] == 3
@@ -558,18 +588,15 @@ class TestCatalogBuilding:
         """Should produce different revision for different content."""
         import subprocess
 
-        # Build catalog first time
-        lib_service = LibraryService(db_session)
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_repo_path)
+            lib_service = LibraryService(db_session)
             service1 = DiscoveryService(lib_service)
             result1 = service1._catalog()
 
-        # Modify a file
         agents_dir = toolkit_repo_path / "agents"
         (agents_dir / "architect.md").write_text("# Modified Content\n\nChanged.")
 
-        # Commit the change
         subprocess.run(["git", "add", "-A"], cwd=toolkit_repo_path, check=True, capture_output=True)
         subprocess.run(
             ["git", "commit", "-m", "Modify agent"],
@@ -578,9 +605,11 @@ class TestCatalogBuilding:
             capture_output=True,
         )
 
-        # Build catalog second time
+        invalidate_catalog_cache()
+
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_repo_path)
+            lib_service = LibraryService(db_session)
             service2 = DiscoveryService(lib_service)
             result2 = service2._catalog()
 
@@ -601,6 +630,7 @@ class TestFilesystemEdgeCases:
 
         skills_dir = toolkit_path / "skills"
         skills_dir.mkdir()
+        (toolkit_path / "README.md").write_text("tracked file\n")
 
         import subprocess
         subprocess.run(["git", "init"], cwd=toolkit_path, check=True, capture_output=True)
@@ -617,13 +647,17 @@ class TestFilesystemEdgeCases:
             cwd=toolkit_path, check=True, capture_output=True
         )
         subprocess.run(
+            ["git", "add", "-A"],
+            cwd=toolkit_path, check=True, capture_output=True
+        )
+        subprocess.run(
             ["git", "commit", "-m", "Init"],
             cwd=toolkit_path, check=True, capture_output=True
         )
 
-        lib_service = LibraryService(db_session)
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_path)
+            lib_service = LibraryService(db_session)
 
             with pytest.raises(LibraryNotReadyError):
                 service = DiscoveryService(lib_service)
@@ -636,6 +670,7 @@ class TestFilesystemEdgeCases:
 
         agents_dir = toolkit_path / "agents"
         agents_dir.mkdir()
+        (agents_dir / "test.md").write_text("# Test\n")
 
         import subprocess
         subprocess.run(["git", "init"], cwd=toolkit_path, check=True, capture_output=True)
@@ -652,14 +687,17 @@ class TestFilesystemEdgeCases:
             cwd=toolkit_path, check=True, capture_output=True
         )
         subprocess.run(
+            ["git", "add", "-A"],
+            cwd=toolkit_path, check=True, capture_output=True
+        )
+        subprocess.run(
             ["git", "commit", "-m", "Init"],
             cwd=toolkit_path, check=True, capture_output=True
         )
-        (agents_dir / "test.md").write_text("# Test\n")
 
-        lib_service = LibraryService(db_session)
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_path)
+            lib_service = LibraryService(db_session)
 
             with pytest.raises(LibraryNotReadyError):
                 service = DiscoveryService(lib_service)
@@ -675,9 +713,9 @@ class TestFilesystemEdgeCases:
         agents_dir.mkdir()
         skills_dir.mkdir()
 
-        lib_service = LibraryService(db_session)
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_path)
+            lib_service = LibraryService(db_session)
 
             with pytest.raises(LibraryNotReadyError):
                 service = DiscoveryService(lib_service)
@@ -696,9 +734,9 @@ class TestInvalidToolkit:
         toolkit_path = tmp_path / "uninitialized"
         toolkit_path.mkdir()
 
-        lib_service = LibraryService(db_session)
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_path)
+            lib_service = LibraryService(db_session)
 
             with pytest.raises(LibraryNotReadyError):
                 service = DiscoveryService(lib_service)
@@ -730,13 +768,17 @@ class TestInvalidToolkit:
             cwd=toolkit_path, check=True, capture_output=True
         )
         subprocess.run(
+            ["git", "add", "-A"],
+            cwd=toolkit_path, check=True, capture_output=True
+        )
+        subprocess.run(
             ["git", "commit", "-m", "Init"],
             cwd=toolkit_path, check=True, capture_output=True
         )
 
-        lib_service = LibraryService(db_session)
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_path)
+            lib_service = LibraryService(db_session)
 
             with pytest.raises(LibraryNotReadyError):
                 service = DiscoveryService(lib_service)
@@ -760,12 +802,12 @@ class TestContentParsing:
         """Should extract all level-2 sections."""
         result = discovery_service.get_agent("architect")
 
-        section_headings = [s["heading"].lower() for s in result["sections"]]
+        section_headings = [s["heading"] for s in result["sections"]]
 
-        assert "identity" in section_headings
-        assert "responsibilities" in section_headings
-        assert "core objectives" in section_headings
-        assert "skills and knowledge" in section_headings
+        assert "1. Identity" in section_headings
+        assert "Responsibilities" in section_headings
+        assert "Core Objectives" in section_headings
+        assert "Skills and Knowledge" in section_headings
 
     def test_domain_name_formatting(self, discovery_service):
         """Should format domain names properly."""
@@ -800,7 +842,8 @@ class TestDiscoveryServiceIntegration:
 
         # List domains
         domains_result = discovery_service.list_domains()
-        assert len(domains_result["domains"]) == 6
+        assert len(domains_result["domains"]) == 7
+        assert any(domain["id"] == "07-debugging" for domain in domains_result["domains"])
 
         # Get diagnostics
         diagnostics = discovery_service.get_diagnostics()
@@ -827,10 +870,9 @@ class TestDiscoveryServiceIntegration:
         # Invalidate cache
         invalidate_catalog_cache()
 
-        # Create new service instance
-        lib_service = LibraryService(db_session)
         with patch("app.services.library_service.get_toolkit_path") as mock_get_path:
             mock_get_path.return_value = str(toolkit_repo_path)
+            lib_service = LibraryService(db_session)
             new_service = DiscoveryService(lib_service)
             result2 = new_service.list_agents()
 

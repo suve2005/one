@@ -15,27 +15,25 @@ import pytest
 # the services __init__.py which has database session dependencies
 # that require psycopg which may not be installed in test environment
 
-# First, mock the config import that vs code service depends on
-from unittest.mock import MagicMock
+# Load the service relative to this test file, not a developer-specific path.
+import importlib.util
 mock_config = MagicMock()
 mock_config.settings.vscode_path = None
-
-sys.modules['app.core.config'] = mock_config
-
-# Now load the vscode_service module directly from file
-import importlib.util
-vscode_spec = importlib.util.spec_from_file_location(
-    "vscode_service",
-    "/Users/suvethicanvaigunthan/Desktop/repositories/one/backend/app/services/vscode_service.py"
-)
-vscode_module = importlib.util.module_from_spec(vscode_spec)
-
-# Mock the core.config import in the module's namespace before execution
-sys.modules['app.core.config'] = mock_config
-
-# Execute the module
-vscode_spec.loader.exec_module(vscode_module)
-
+_config_was_loaded = "app.core.config" in sys.modules
+_previous_config = sys.modules.get("app.core.config")
+sys.modules["app.core.config"] = mock_config
+try:
+    vscode_service_path = Path(__file__).resolve().parents[1] / "app" / "services" / "vscode_service.py"
+    vscode_spec = importlib.util.spec_from_file_location("vscode_service", str(vscode_service_path))
+    if vscode_spec is None or vscode_spec.loader is None:
+        raise ImportError("Could not load VS Code service module from repository path")
+    vscode_module = importlib.util.module_from_spec(vscode_spec)
+    vscode_spec.loader.exec_module(vscode_module)
+finally:
+    if _config_was_loaded:
+        sys.modules["app.core.config"] = _previous_config
+    else:
+        sys.modules.pop("app.core.config", None)
 VSCodeService = vscode_module.VSCodeService
 _is_vscode_executable = vscode_module._is_vscode_executable
 _get_darwin_vscode_path = vscode_module._get_darwin_vscode_path

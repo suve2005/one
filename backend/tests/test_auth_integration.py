@@ -1,434 +1,202 @@
-"""Tests for authentication and authorization in Agent/Skill Discovery endpoints.
+"""Request-level tests for the session authentication and project authorization contract."""
 
-Tests for the security module functions that implement JWT cookie-based authentication.
-These test the verify_token, get_current_user, and get_authorized_project functions
-in isolation using mocks.
-
-Note: Tests that import from app.core.security need to mock the database session
-dependency chain.
-"""
+import base64
+import hashlib
+import hmac
+import json
+import time
+from uuid import uuid4
 
 import pytest
-from unittest.mock import MagicMock, patch, Mock
-import base64
-import json
-import hmac
-import hashlib
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
-from fastapi import Request, HTTPException
-
-
-# Test settings
-class MockSettings:
-    """Mock settings for testing."""
-    db_password: str = "test-secret-password-for-hashing"
-    debug: bool = True
-    frontend_url: str = "http://localhost:3000"
+from app.core.config import settings
+from app.core.security import get_authorized_project, get_current_user, verify_token
+from app.database.session import get_db
+from app.models.project import Project as AppProject
+from app.models.project import User as AppUser
+from app.services.auth_service import AuthService
 
 
-# Test helper to create mock tokens
-def create_mock_token(user_id: int = 1, github_id: int = 12345, github_username: str = "testuser"):
-    """Create a mock access token."""
-    payload = {"user_id": user_id, "github_id": github_id}
+TEST_SESSION_SECRET = "wp2-test-session-secret-with-at-least-32-characters"
+
+
+@pytest.fixture
+def session_secret(monkeypatch):
+    monkeypatch.setattr(settings, "session_secret_key", TEST_SESSION_SECRET)
+    return TEST_SESSION_SECRET
+
+
+@pytest.fixture
+def auth_client(db_session, session_secret):
+    """Exercise the real FastAPI dependency through an HTTP request and cookie."""
+    app = FastAPI()
+
+    @app.get("/protected")
+    def protected(current_user: AppUser = Depends(get_current_user)):
+        return {"user_id": str(current_user.id)}
+
+    def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as client:
+        yield client
+
+
+def _signed_token(user_id: str, secret: str, expires_at: int, github_id: int | None = 12345) -> str:
+    payload = {
+        "user_id": user_id,
+        "github_id": github_id,
+        "exp": expires_at,
+    }
     payload_b64 = base64.urlsafe_b64encode(
-        json.dumps(payload).encode()
-    ).decode()
-
+        json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii").rstrip("=")
     signature = hmac.new(
-        MockSettings.db_password.encode(),
-        payload_b64.encode(),
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
         hashlib.sha256,
-    ).hexdigest()[:21]
-
+    ).hexdigest()
     return f"{payload_b64}.{signature}"
 
 
-def decode_token_payload(token: str):
-    """Decode the payload part of a JWT token."""
-    try:
-        parts = token.split(".")
-        if len(parts) != 2:
-            return None
-
-        payload_b64 = parts[0]
-        payload_json = base64.urlsafe_b64decode(payload_b64)
-        return json.loads(payload_json)
-    except Exception:
-        return None
-
-
-class TestVerifyToken:
-    """Tests for verify_token function."""
-
-    def test_valid_token_verification(self):
-        """Valid token should decode successfully."""
-        token = create_mock_token(user_id=1, github_id=12345)
-
-        # Manually decode to verify
-        payload = decode_token_payload(token)
-        assert payload is not None
-        assert payload["user_id"] == 1
-        assert payload["github_id"] == 12345
-
-    def test_invalid_token_format(self):
-        """Token with wrong format should return None from decode."""
-        payload = decode_token_payload("not-valid")
-        assert payload is None
-
-    def test_malformed_token(self):
-        """Malformed token should return None."""
-        payload = decode_token_payload("one.two.three")
-        assert payload is None
-
-    def test_tampered_signature(self):
-        """Token with wrong signature should fail verification."""
-        payload = {"user_id": 1, "github_id": 12345}
-        payload_b64 = base64.urlsafe_b64decode(
-            json.dumps(payload).encode()
-        ).decode()
-
-        # Wrong signature
-        fake_token = f"{payload_b64}.fakesignature123456789012345"
-
-        # Manually verify: compute expected sig vs fake sig
-        expected_sig = hmac.new(
-            MockSettings.db_password.encode(),
-            payload_b64.encode(),
-            hashlib.sha256,
-        ).hexdigest()[:21]
-
-        assert fake_token.split(".")[1] != expected_sig
-
-
-class TestGetCurrentUser:
-    """Tests for get_current_user function."""
-
-    @pytest.fixture
-    def mock_db(self):
-        """Create a mock database session."""
-        db = MagicMock()
-        db.query.return_value.filter.return_value.first.return_value = MagicMock()
-        db.query.return_value.filter.return_value.first.return_value.is_active = True
-        return db
-
-    @pytest.fixture
-    def mock_active_user(self):
-        """Create a mock active user."""
-        user = MagicMock()
-        user.id = 1
-        user.github_id = 12345
-        user.github_username = "testuser"
-        user.is_active = True
-        user.email = "testuser@example.com"
-        return user
-
-    @pytest.fixture
-    def mock_inactive_user(self):
-        """Create a mock inactive user."""
-        user = MagicMock()
-        user.id = 1
-        user.github_id = 12345
-        user.github_username = "testuser"
-        user.is_active = False
-        user.email = "testuser@example.com"
-        return user
-
-    @pytest.fixture
-    def mock_nonexistent_user(self):
-        """Create mock where user query returns None."""
-        db = MagicMock()
-        db.query.return_value.filter.return_value.first.return_value = None
-        return db
-
-    def test_authenticated_user_returns(self, mock_db, mock_active_user):
-        """Authenticated user should return the User object."""
-        token = create_mock_token(user_id=1, github_id=12345)
-
-        mock_request = MagicMock(spec=Request)
-        mock_request.cookies = {"access_token": token}
+def _issue_token(user_id: str, github_id: int = 12345) -> str:
+    return AuthService(db=None).create_token(user_id=user_id, github_id=github_id).access_token
 
-        with patch.dict('sys.modules', {
-            'app.database.session': MagicMock(get_db=MagicMock(return_value=mock_db))
-        }):
-            with patch("app.core.security.settings") as mock_settings:
-                mock_settings.db_password = MockSettings.db_password
 
-                from app.core.security import get_current_user
+def _load_app_user(db_session, user_id):
+    return db_session.query(AppUser).filter(AppUser.id == user_id).first()
 
-                result = get_current_user(request=mock_request, db=mock_db)
 
-                assert result == mock_active_user
+def test_auth_dependencies_are_one_shared_callable():
+    from app.api.auth import get_current_user as oauth_router_dependency
+    from app.api.dependencies import get_current_user as shared_router_dependency
+    from app.api.dependencies import get_db as api_get_db
 
-    def test_missing_token_raises_401(self, mock_db):
-        """Missing token should raise 401."""
-        mock_request = MagicMock(spec=Request)
-        mock_request.cookies = {}
+    assert oauth_router_dependency is get_current_user
+    assert shared_router_dependency is get_current_user
+    assert api_get_db is get_db
 
-        with patch.dict('sys.modules', {
-            'app.database.session': MagicMock(get_db=MagicMock(return_value=mock_db))
-        }):
-            with patch("app.core.security.settings") as mock_settings:
-                mock_settings.db_password = MockSettings.db_password
 
-                from app.core.security import get_current_user
+def test_auth_service_issues_full_sha256_token_and_verifies_it(db_session, test_user, session_secret, monkeypatch):
+    monkeypatch.setattr(settings, "db_password", "not-the-session-signing-key")
+    token = AuthService(db_session).create_token(str(test_user.id), github_id=98765)
 
-                with pytest.raises(HTTPException) as exc_info:
-                    get_current_user(request=mock_request, db=mock_db)
+    payload_part, signature = token.access_token.split(".")
+    assert len(signature) == 64
+    assert verify_token(token.access_token) is not None
+    assert verify_token(token.access_token).user_id == str(test_user.id)
+    assert len(payload_part) > 0
 
-                assert exc_info.value.status_code == 401
 
-    def test_nonexistent_user_raises_401(self, mock_nonexistent_user):
-        """User not found in DB should raise 401."""
-        token = create_mock_token(user_id=1, github_id=12345)
+def test_valid_cookie_authenticates_through_fastapi_request(auth_client, test_user):
+    token = _issue_token(str(test_user.id))
 
-        mock_request = MagicMock(spec=Request)
-        mock_request.cookies = {"access_token": token}
+    response = auth_client.get("/protected", cookies={"access_token": token})
 
-        with patch.dict('sys.modules', {
-            'app.database.session': MagicMock(get_db=MagicMock(return_value=mock_nonexistent_user))
-        }):
-            with patch("app.core.security.settings") as mock_settings:
-                mock_settings.db_password = MockSettings.db_password
+    assert response.status_code == 200
+    assert response.json() == {"user_id": str(test_user.id)}
 
-                from app.core.security import get_current_user
 
-                with pytest.raises(HTTPException) as exc_info:
-                    get_current_user(request=mock_request, db=mock_nonexistent_user)
+def test_missing_cookie_returns_401(auth_client):
+    response = auth_client.get("/protected")
+    assert response.status_code == 401
 
-                assert exc_info.value.status_code == 401
-
-    def test_inactive_user_raises_401(self, mock_db, mock_inactive_user):
-        """Inactive user should raise 401."""
-        token = create_mock_token(user_id=1, github_id=12345)
 
-        mock_request = MagicMock(spec=Request)
-        mock_request.cookies = {"access_token": token}
+def test_tampered_signature_returns_401(auth_client, test_user):
+    token = _issue_token(str(test_user.id))
+    payload, signature = token.rsplit(".", 1)
+    replacement = "0" if signature[-1] != "0" else "1"
+    tampered_token = f"{payload}.{signature[:-1]}{replacement}"
 
-        # Set up mock to return inactive user
-        mock_db.query.return_value.filter.return_value.first.return_value = mock_inactive_user
+    response = auth_client.get("/protected", cookies={"access_token": tampered_token})
+    assert response.status_code == 401
 
-        with patch.dict('sys.modules', {
-            'app.database.session': MagicMock(get_db=MagicMock(return_value=mock_db))
-        }):
-            with patch("app.core.security.settings") as mock_settings:
-                mock_settings.db_password = MockSettings.db_password
 
-                from app.core.security import get_current_user
+def test_expired_token_returns_401(auth_client, test_user, session_secret):
+    expired_token = _signed_token(str(test_user.id), session_secret, expires_at=1)
 
-                with pytest.raises(HTTPException) as exc_info:
-                    get_current_user(request=mock_request, db=mock_db)
-
-                assert exc_info.value.status_code == 401
+    response = auth_client.get("/protected", cookies={"access_token": expired_token})
+    assert response.status_code == 401
 
 
-class TestGetAuthorizedProject:
-    """Tests for get_authorized_project function."""
+def test_malformed_token_returns_401(auth_client):
+    response = auth_client.get("/protected", cookies={"access_token": "not.a.valid.token"})
+    assert response.status_code == 401
 
-    @pytest.fixture
-    def mock_db(self):
-        """Create a mock database session."""
-        db = MagicMock()
-        return db
 
-    @pytest.fixture
-    def mock_user(self):
-        """Create a mock User instance."""
-        user = MagicMock()
-        user.id = 1
-        user.github_id = 12345
-        user.github_username = "testuser"
-        user.is_active = True
-        return user
+def test_invalid_uuid_user_id_returns_401(auth_client):
+    token = _issue_token("not-a-uuid")
+    response = auth_client.get("/protected", cookies={"access_token": token})
+    assert response.status_code == 401
 
-    @pytest.fixture
-    def mock_owned_project(self):
-        """Create a mock Project owned by testuser."""
-        project = MagicMock()
-        project.id = 1
-        project.owner = "testuser"
-        project.name = "my-project"
-        return project
 
-    @pytest.fixture
-    def mock_other_user_project(self):
-        """Create a mock Project owned by otheruser."""
-        project = MagicMock()
-        project.id = 1
-        project.owner = "otheruser"
-        project.name = "other-project"
-        return project
-
-    def test_authorized_user_owns_project(self, mock_db, mock_user, mock_owned_project):
-        """User should be able to access their own project."""
-        mock_db.query.return_value.filter.return_value.first.return_value = mock_owned_project
-
-        with patch.dict('sys.modules', {
-            'app.database.session': MagicMock(get_db=MagicMock(return_value=mock_db))
-        }):
-            with patch("app.core.security.settings") as mock_settings:
-                mock_settings.db_password = MockSettings.db_password
+def test_unknown_user_returns_401(auth_client):
+    token = _issue_token(str(uuid4()))
+    response = auth_client.get("/protected", cookies={"access_token": token})
+    assert response.status_code == 401
 
-                from app.core.security import get_authorized_project
 
-                result = get_authorized_project(
-                    project_id=1,
-                    current_user=mock_user,
-                    db=mock_db
-                )
+def test_inactive_user_returns_401(auth_client, db_session, test_user):
+    user = _load_app_user(db_session, test_user.id)
+    assert user is not None
+    user.is_active = False
+    db_session.commit()
 
-                assert result == mock_owned_project
+    token = _issue_token(str(test_user.id))
+    response = auth_client.get("/protected", cookies={"access_token": token})
 
-    def test_unauthorized_access_raises_403(self, mock_db, mock_user, mock_other_user_project):
-        """Accessing another user's project should raise 403."""
-        mock_db.query.return_value.filter.return_value.first.return_value = mock_other_user_project
+    assert response.status_code == 401
 
-        with patch.dict('sys.modules', {
-            'app.database.session': MagicMock(get_db=MagicMock(return_value=mock_db))
-        }):
-            with patch("app.core.security.settings") as mock_settings:
-                mock_settings.db_password = MockSettings.db_password
-
-                from app.core.security import get_authorized_project
-
-                with pytest.raises(HTTPException) as exc_info:
-                    get_authorized_project(
-                        project_id=1,
-                        current_user=mock_user,
-                        db=mock_db
-                    )
-
-                assert exc_info.value.status_code == 403
-
-    def test_nonexistent_project_raises_404(self, mock_db, mock_user):
-        """Requesting non-existent project should raise 404."""
-        mock_db.query.return_value.filter.return_value.first.return_value = None
-
-        with patch.dict('sys.modules', {
-            'app.database.session': MagicMock(get_db=MagicMock(return_value=mock_db))
-        }):
-            with patch("app.core.security.settings") as mock_settings:
-                mock_settings.db_password = MockSettings.db_password
-
-                from app.core.security import get_authorized_project
 
-                with pytest.raises(HTTPException) as exc_info:
-                    get_authorized_project(
-                        project_id=99999,
-                        current_user=mock_user,
-                        db=mock_db
-                    )
+def test_valid_user_can_access_owned_project(db_session, test_user, test_project):
+    user = _load_app_user(db_session, test_user.id)
+    project = get_authorized_project(
+        project_id=test_project.id,
+        current_user=user,
+        db=db_session,
+    )
+    assert project.id == test_project.id
 
-                assert exc_info.value.status_code == 404
 
-
-class TestAuthenticationFlowIntegration:
-    """Integration-style tests for the authentication flow."""
-
-    def test_full_auth_flow_valid_token_user(self):
-        """Test the complete authentication flow with a valid token."""
-        token = create_mock_token(user_id=42, github_id=99999)
-
-        # Step 1: Decode payload
-        payload = decode_token_payload(token)
-        assert payload is not None
-        assert payload["user_id"] == 42
-
-        # Step 2: Verify signature structure
-        parts = token.split(".")
-        assert len(parts) == 2  # payload + signature
-
-    def test_full_auth_flow_missing_cookie(self):
-        """Test that missing auth cookie results in 401."""
-        # Simulate request without cookies
-        mock_request = MagicMock(spec=Request)
-        mock_request.cookies = {}
-
-        assert mock_request.cookies == {} or mock_request.cookies is None
-
-    def test_full_auth_flow_invalid_token(self):
-        """Test that invalid token results in 401."""
-        # Create token with wrong secret
-        payload = {"user_id": 1, "github_id": 12345}
-        payload_b64 = base64.urlsafe_b64encode(
-            json.dumps(payload).encode()
-        ).decode()
-        wrong_token = f"{payload_b64}.wrong-signature-here"
-
-        # Should fail verification
-        expected_sig = hmac.new(
-            MockSettings.db_password.encode(),
-            payload_b64.encode(),
-            hashlib.sha256,
-        ).hexdigest()[:21]
-
-        assert wrong_token.split(".")[1] != expected_sig
-
-
-class TestSecurityModuleBehavior:
-    """Tests verifying security module behavior patterns."""
-
-    def test_token_has_cookie_format(self):
-        """Tokens are formatted for cookie storage."""
-        token = create_mock_token()
-
-        # Cookie-based auth token format: payload.signature
-        parts = token.split(".")
-        assert len(parts) == 2
-
-        # Payload is base64-encoded JSON
-        payload_json = base64.urlsafe_b64decode(parts[0])
-        payload = json.loads(payload_json)
-        assert "user_id" in payload
-        assert "github_id" in payload
-
-    def test_signature_length_limited(self):
-        """Signature is truncated to 21 chars for brevity."""
-        full_sig = hmac.new(
-            MockSettings.db_password.encode(),
-            b"test",
-            hashlib.sha256,
-        ).hexdigest()
-
-        token = create_mock_token()
-        parts = token.split(".")
-
-        assert len(parts[1]) == 21  # Signature is 21 chars
-
-    def test_verification_uses_constant_time_compare(self):
-        """Token verification uses constant-time comparison to prevent timing attacks."""
-        # This is a behavioral test - the implementation uses hmac.compare_digest
-        # which is constant-time
-        token = create_mock_token()
-        parts = token.split(".")
-
-        correct_sig = parts[1]
-
-        # Wrong signature should fail
-        wrong_sig = "a" * 21
-
-        # hmac.compare_digest would return False
-        assert hmac.compare_digest(correct_sig, wrong_sig) is False
-        assert hmac.compare_digest(correct_sig, correct_sig) is True
-
-
-class TestTokenPayload:
-    """Tests for token payload structure."""
-
-    def test_payload_contains_user_id(self):
-        """Token payload should contain user_id."""
-        token = create_mock_token(user_id=42)
-        payload = decode_token_payload(token)
-        assert payload["user_id"] == 42
-
-    def test_payload_contains_github_id(self):
-        """Token payload should contain github_id."""
-        token = create_mock_token(github_id=98765)
-        payload = decode_token_payload(token)
-        assert payload["github_id"] == 98765
-
-    def test_token_unchanged_with_same_inputs(self):
-        """Same inputs should produce same token (deterministic)."""
-        token1 = create_mock_token(user_id=1, github_id=12345)
-        token2 = create_mock_token(user_id=1, github_id=12345)
-
-        assert token1 == token2
+def test_user_cannot_access_another_users_project(db_session, test_user, test_project):
+    user = _load_app_user(db_session, test_user.id)
+    other_user = AppUser(
+        id=uuid4(),
+        display_name="Another User",
+        email="another-user@example.com",
+        is_active=True,
+    )
+    db_session.add(other_user)
+    project_record = db_session.query(AppProject).filter(AppProject.id == test_project.id).first()
+    project_record.user_id = other_user.id
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        get_authorized_project(
+            project_id=test_project.id,
+            current_user=user,
+            db=db_session,
+        )
+
+    assert exc_info.value.status_code == 403
+
+
+def test_missing_project_returns_404(db_session, test_user):
+    user = _load_app_user(db_session, test_user.id)
+
+    with pytest.raises(HTTPException) as exc_info:
+        get_authorized_project(
+            project_id=uuid4(),
+            current_user=user,
+            db=db_session,
+        )
+
+    assert exc_info.value.status_code == 404
+
+
+def test_verifier_rejects_missing_or_short_session_secret(monkeypatch):
+    monkeypatch.setattr(settings, "session_secret_key", "too-short")
+    assert verify_token("payload.signature") is None

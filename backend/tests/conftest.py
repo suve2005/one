@@ -3,18 +3,29 @@
 import asyncio
 import subprocess
 import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncGenerator, Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, event
 from sqlalchemy.orm import sessionmaker, Session, declarative_base
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.engine import Engine
 
 # Create a local Base class for testing
 Base = declarative_base()
+# SQLite compatibility for PostgreSQL UUID server defaults in tests.
+def _register_sqlite_gen_random_uuid(dbapi_connection, connection_record):
+    if dbapi_connection.__class__.__module__.startswith('sqlite3'):
+        dbapi_connection.create_function(
+            'gen_random_uuid', 0, lambda: uuid.uuid4().hex
+        )
+
+
+event.listen(Engine, 'connect', _register_sqlite_gen_random_uuid)
 
 
 def pytest_configure(config):
@@ -26,7 +37,11 @@ def pytest_configure(config):
 
     # Create SQLite-based mock session module
     mock_base = declarative_base()
-    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    engine = create_engine(
+        "sqlite:///:memory:",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
 
     mock_session_module = MagicMock()
     mock_session_module.engine = engine
@@ -42,7 +57,11 @@ def pytest_configure(config):
 @pytest.fixture(scope="function")
 def db_engine():
     """Create a fresh SQLite in-memory database for each test."""
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    engine = create_engine(
+        "sqlite:///:memory:",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
     Base.metadata.create_all(engine)
     yield engine
     Base.metadata.drop_all(engine)
@@ -320,6 +339,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+
+    Integer,
     SmallInteger,
     String,
     Text,

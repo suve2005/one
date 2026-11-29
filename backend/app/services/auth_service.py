@@ -209,20 +209,23 @@ class AuthService:
         )
 
     def verify_token(self, token: str) -> Optional[TokenData]:
-        """Verify the session signature and expiration."""
+        """Verify a session token using the same key and format used to issue it."""
 
         try:
-            secret = settings.session_secret_key
+            if not isinstance(token, str) or not token:
+                return None
 
+            secret = settings.session_secret_key
             if not secret or len(secret) < 32:
                 return None
 
             parts = token.split(".")
-
             if len(parts) != 2:
                 return None
 
             payload_b64, signature = parts
+            if len(signature) != hashlib.sha256().digest_size * 2:
+                return None
 
             expected_signature = hmac.new(
                 secret.encode(),
@@ -234,25 +237,28 @@ class AuthService:
                 return None
 
             padded_payload = payload_b64 + "=" * (-len(payload_b64) % 4)
-
-            payload = json.loads(
-                base64.urlsafe_b64decode(padded_payload)
+            payload_bytes = base64.b64decode(
+                padded_payload,
+                altchars=b"-_",
+                validate=True,
             )
+            payload = json.loads(payload_bytes)
+            if not isinstance(payload, dict):
+                return None
 
             expires_at = payload.get("exp")
-
-            if not isinstance(expires_at, int) or expires_at <= int(time.time()):
+            if type(expires_at) is not int or expires_at <= int(time.time()):
                 return None
 
             user_id = payload.get("user_id")
-
-            if not isinstance(user_id, str):
+            if not isinstance(user_id, str) or not user_id:
                 return None
 
-            return TokenData(
-                user_id=user_id,
-                github_id=payload.get("github_id"),
-            )
+            github_id = payload.get("github_id")
+            if github_id is not None and type(github_id) is not int:
+                return None
+
+            return TokenData(user_id=user_id, github_id=github_id)
 
         except Exception:
             return None

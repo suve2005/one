@@ -2,17 +2,16 @@
 
 import hashlib
 import re
-import subprocess
 import threading
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from app.services.library_service import LibraryService
+from app.services.library_service import LibraryOperationError, LibraryService
 
 
-_CACHE: dict[str, Any] | None = None
+_CACHE: dict[str, dict[str, Any]] = {}
 _CACHE_LOCK = threading.Lock()
 
 
@@ -27,28 +26,8 @@ class CatalogItemNotFoundError(LookupError):
 def invalidate_catalog_cache() -> None:
     """Clear the in-memory catalog after a successful library update."""
 
-    global _CACHE
-
     with _CACHE_LOCK:
-        _CACHE = None
-
-
-def _git_commit(path: Path) -> str:
-    result = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=path,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-
-    if result.returncode != 0:
-        raise LibraryNotReadyError(
-            "Toolkit library is not a valid Git checkout"
-        )
-
-    return result.stdout.strip()
+        _CACHE.clear()
 
 
 def _domain_name(domain_id: str) -> str:
@@ -165,22 +144,34 @@ class DiscoveryService:
     """Build and query an in-memory catalog from the local toolkit."""
 
     def __init__(self, library_service: LibraryService | None = None):
+        self._library_service = library_service
+
         if library_service is not None:
             self.library_path = library_service.library_path
         else:
-            # Fall back to default path from config
-            from app.config.toolkit_config import get_library_path_from_config
-            self.library_path = Path(get_library_path_from_config())
+            from app.config.toolkit_config import get_toolkit_path
+
+            self.library_path = Path(get_toolkit_path())
+
+    def _cache_key(self) -> str:
+        return str(Path(self.library_path).resolve(strict=False))
+
+    def _inspect_library(self) -> str:
+        """Validate the toolkit with LibraryService Git and origin checks."""
+
+        inspector = self._library_service or LibraryService.__new__(LibraryService)
+
+        try:
+            return inspector._inspect_checkout(Path(self.library_path))
+        except LibraryOperationError as exc:
+            raise LibraryNotReadyError(
+                str(exc) or "Toolkit library is not initialized. Initialize it first."
+            ) from exc
 
     def _build_catalog(self) -> dict[str, Any]:
         """Read canonical files and build a deterministic catalog."""
 
-        if not self.library_path.is_dir() or not (self.library_path / ".git").exists():
-            raise LibraryNotReadyError(
-                "Toolkit library is not initialized. Initialize it first."
-            )
-
-        toolkit_commit = _git_commit(self.library_path)
+        toolkit_commit = self._inspect_library()
 
         agents_root = self.library_path / "agents"
         skills_root = self.library_path / "skills"
@@ -287,6 +278,9 @@ class DiscoveryService:
                     diagnostic["item_id"] = item_id
                     diagnostics.append(diagnostic)
 
+                if parse_diagnostics:
+                    continue
+
                 name = metadata.get("name")
                 description = metadata.get("description")
 
@@ -366,13 +360,16 @@ class DiscoveryService:
     def _catalog(self) -> dict[str, Any]:
         """Return the cached catalog, building it when necessary."""
 
-        global _CACHE
+        cache_key = self._cache_key()
 
         with _CACHE_LOCK:
-            if _CACHE is None:
-                _CACHE = self._build_catalog()
+            cached = _CACHE.get(cache_key)
 
-            return _CACHE
+            if cached is None:
+                cached = self._build_catalog()
+                _CACHE[cache_key] = cached
+
+            return cached
 
     def list_agents(self) -> dict[str, Any]:
         catalog = self._catalog()
