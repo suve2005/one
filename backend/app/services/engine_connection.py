@@ -1,6 +1,8 @@
 
 """Provider-specific connection checks. Never return API keys or secrets."""
 
+import ipaddress
+import socket
 from urllib.parse import urlsplit
 
 import httpx
@@ -21,7 +23,7 @@ DEFAULT_BASE_URLS = {
 
 
 def validate_ollama_base_url(base_url: str) -> bool:
-    """Allow HTTPS endpoints or HTTP endpoints on the local machine."""
+    """Validate Ollama URLs and reject non-public HTTPS destinations."""
 
     try:
         parsed = urlsplit(base_url)
@@ -38,18 +40,43 @@ def validate_ollama_base_url(base_url: str) -> bool:
         if parsed.query or parsed.fragment:
             return False
 
+        if any(char.isspace() for char in base_url):
+            return False
+
         if parsed.port is not None and not (1 <= parsed.port <= 65535):
             return False
 
-        if parsed.scheme == "http":
-            hostname = parsed.hostname.lower()
+        hostname = parsed.hostname.lower().rstrip(".")
 
-            if hostname not in ("localhost", "127.0.0.1", "::1"):
+        # Plain HTTP is allowed only for the local Ollama service.
+        if parsed.scheme == "http":
+            return hostname in ("localhost", "127.0.0.1", "::1")
+
+        # HTTPS must resolve exclusively to public IP addresses.
+        try:
+            literal_ip = ipaddress.ip_address(hostname)
+            return literal_ip.is_global
+        except ValueError:
+            pass
+
+        addresses = socket.getaddrinfo(
+            hostname,
+            parsed.port or 443,
+            type=socket.SOCK_STREAM,
+        )
+
+        if not addresses:
+            return False
+
+        for address in addresses:
+            resolved_ip = ipaddress.ip_address(address[4][0])
+
+            if not resolved_ip.is_global:
                 return False
 
         return True
 
-    except ValueError:
+    except (ValueError, OSError, socket.gaierror):
         return False
 
 
@@ -87,7 +114,10 @@ async def test_provider_connection(
         if not validate_ollama_base_url(effective_base_url):
             return {
                 "success": False,
-                "message": "Invalid Ollama URL. Use a valid HTTPS URL or a local HTTP URL.",
+                "message": (
+                    "Invalid Ollama URL. Use a valid public HTTPS URL "
+                    "or a local HTTP URL."
+                ),
             }
 
         url = effective_base_url + "/api/tags"
