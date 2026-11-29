@@ -36,7 +36,7 @@ app.include_router(library.router, prefix="/api/library", tags=["library"])
 app.include_router(catalog.router, tags=["catalog"])
 app.include_router(validation.router, prefix="/api/projects", tags=["Configuration"],)
 app.include_router(settings_router.router, tags=["settings"])
-app.include_router(project_integration.router, prefix="/api/projects", tags=["project-integration"])
+app.include_router(project_integration.router, tags=["project-integration"])
 
 @app.get("/health")
 async def health_check():

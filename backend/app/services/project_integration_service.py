@@ -290,17 +290,14 @@ class ProjectToolkitIntegrationService:
 
         dest_file = destination_dir / destination_project_path
 
-        # Check for existing file (conflict detection)
-        if dest_file.exists() and not force:
-            current_hash, current_content = self._read_content_hash(dest_file)
+        # Read the toolkit source once so conflict detection compares the
+        # destination against the actual content that would replace it.
+        source_hash, source_content = self._read_content_hash(source_file)
 
-            # Check if it's the same content
-            source_hash = self._compute_content_hash(current_content)
-            if current_hash == source_hash:
-                # Same content - just update the record
-                pass
-            else:
-                # Conflict - content differs
+        # Check for an existing destination before copying over project files.
+        if dest_file.exists() and not force:
+            destination_hash, _ = self._read_content_hash(dest_file)
+            if destination_hash != source_hash:
                 existing_record = (
                     self.db.query(ProjectIntegrationFile)
                     .filter(
@@ -310,19 +307,25 @@ class ProjectToolkitIntegrationService:
                     .first()
                 )
 
-                if existing_record and existing_record.status != "conflicted":
-                    raise ConflictDetectedError(
-                        source_path=source_toolkit_path,
-                        installed_hash=existing_record.content_hash,
-                        current_hash=current_hash,
-                    )
-
-        # Compute source hash
-        source_hash, source_content = self._read_content_hash(source_file)
+                # Never overwrite different destination content without an
+                # explicit force=True request, regardless of record status.
+                raise ConflictDetectedError(
+                    source_path=source_toolkit_path,
+                    installed_hash=destination_hash,
+                    current_hash=source_hash,
+                    details={
+                        "destination_modified": True,
+                        "recorded_installation_hash": (
+                            existing_record.content_hash if existing_record else None
+                        ),
+                    },
+                )
         toolkit_commit = self._get_toolkit_commit()
 
-        # Ensure destination directory exists
-        destination_dir.mkdir(parents=True, exist_ok=True)
+        # Ensure the complete destination parent path exists.
+        # destination_project_path may contain nested directories such as
+        # ".claude/agents/", not just a filename directly under the project root.
+        dest_file.parent.mkdir(parents=True, exist_ok=True)
 
         # Copy file
         shutil.copy2(source_file, dest_file)
