@@ -89,7 +89,8 @@ def _get_windows_vscode_path(custom_path: Optional[str] = None) -> Optional[Path
 
     for path_str in common_paths:
         # Resolve environment variables in path
-        resolved = Path(path_str).expanduser()
+        # Expand Windows %VARIABLE% references before validating the path.
+        resolved = Path(os.path.expandvars(path_str)).expanduser()
         if _is_vscode_executable(resolved):
             return resolved
 

@@ -238,6 +238,18 @@ def integration_service(db_session, library_service):
     return ProjectToolkitIntegrationService(db_session, library_service)
 
 
+def _resolve_skill_manifest(library_service, skill_service, skill_id):
+    """Resolve a public domain/skill ID to its numbered toolkit path."""
+    domain_name, skill_name = skill_id.split("/", 1)
+    skills_root = library_service.library_path / "skills"
+    for domain_dir in skills_root.iterdir():
+        if domain_dir.is_dir() and skill_service._get_domain_name(domain_dir.name) == domain_name:
+            manifest = domain_dir / skill_name / "SKILL.md"
+            if manifest.is_file():
+                return manifest
+    return None
+
+
 # =============================================================================
 # Tests for Selection to Integration Flow
 # =============================================================================
@@ -497,13 +509,14 @@ class TestSkillIntegration:
 
         integration_files = []
         for skill_id in selections["item_ids"]:
-            skill_path = library_service.library_path / "skills" / skill_id / "SKILL.md"
+            skill_path = _resolve_skill_manifest(library_service, skill_service, skill_id)
 
-            if skill_path.exists():
+            if skill_path is not None:
+                source_path = skill_path.relative_to(library_service.library_path).as_posix()
                 integration_files.append({
                     "skill_id": skill_id,
-                    "source_path": f"skills/{skill_id}/SKILL.md",
-                    "destination_path": f".claude/skills/{skill_id}/SKILL.md",
+                    "source_path": source_path,
+                    "destination_path": f".claude/{source_path}",
                     "integration_type": "skill",
                 })
 
@@ -821,9 +834,10 @@ class TestCompleteIntegrationPipeline:
         db_session.add(config)
         db_session.commit()
 
-        # Select specific agents
+        # Select specific agents. The configuration version is shared by
+        # agent and skill selections, so carry the returned version forward.
         selected_agents = ["architect", "coder"]
-        selection_srv.replace_selections(
+        agent_update = selection_srv.replace_selections(
             test_project.id,
             test_user.id,
             "agents",
@@ -841,7 +855,7 @@ class TestCompleteIntegrationPipeline:
             test_user.id,
             "skills",
             selected_skills,
-            expected_version=1,
+            expected_version=agent_update["version"],
         )
 
         # Step 3: Verify selected items exist in library
@@ -866,16 +880,17 @@ class TestCompleteIntegrationPipeline:
                 })
 
         for skill_id in selected_skills:
-            skill_path = library_service.library_path / "skills" / skill_id / "SKILL.md"
-            if skill_path.exists():
+            skill_path = _resolve_skill_manifest(library_service, skill_srv, skill_id)
+            if skill_path is not None:
+                source_path = skill_path.relative_to(library_service.library_path).as_posix()
                 integration_plan.append({
-                    "source_path": f"skills/{skill_id}/SKILL.md",
-                    "destination_path": f".claude/skills/{skill_id}/SKILL.md",
+                    "source_path": source_path,
+                    "destination_path": f".claude/{source_path}",
                     "type": "skill",
                 })
 
         # Verify integration plan
-        assert len(integration_plan) == 5  # 2 agents + 3 skills (or fewer if some don't exist)
+        assert len(integration_plan) == len(selected_agents) + len(selected_skills)
 
         # All should be agent or skill type
         for item in integration_plan:

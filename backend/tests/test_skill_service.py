@@ -424,7 +424,7 @@ class TestAddSkillSelection:
         self, skill_service, test_project, test_user, db_session
     ):
         """Should raise 409 when skill already selected for project."""
-        from fastapi import HTTPException, IntegrityError
+        from fastapi import HTTPException
 
         # First create the selection directly to avoid library check
         db_selection = ProjectSkillSelection(
