@@ -3,24 +3,43 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
 ).replace(/\/$/, "");
 
+// ======================================================
+// API ENDPOINTS
+// ======================================================
+
 export const API_ENDPOINTS = {
+  // GitHub authentication
   githubLogin: "/api/auth/github/login",
   githubCallback: "/api/auth/github/callback",
   githubMe: "/api/github/me",
   githubRepositories: "/api/github/repositories",
-  triggerClone: "/api/clone/trigger",
-  projects: "/api/projects",
-  project: id => `/api/projects/${encodeURIComponent(id)}`,
-  cloneProgress: id => `/api/clone/progress/${encodeURIComponent(id)}`,
   githubConnection: "/api/github/connection",
 
-  agents: "/api/agents",
-  agent: id => `/api/agents/${encodeURIComponent(id)}`,
+  // Repository cloning
+  triggerClone: "/api/clone/trigger",
+  cloneProgress: id =>
+    `/api/clone/progress/${encodeURIComponent(id)}`,
 
+  // Projects
+  projects: "/api/projects",
+  project: id =>
+    `/api/projects/${encodeURIComponent(id)}`,
+  activeProject: "/api/projects/active",
+  activateProject: id =>
+    `/api/projects/${encodeURIComponent(id)}/activate`,
+
+  // Agents
+  agents: "/api/agents",
+  agent: id =>
+    `/api/agents/${encodeURIComponent(id)}`,
+
+  // Skills
   skills: "/api/skills",
-  skill: id => `/api/skills/${encodeURIComponent(id)}`,
+  skill: id =>
+    `/api/skills/${encodeURIComponent(id)}`,
   skillDomains: "/api/skills/domains",
 
+  // Project configuration
   projectConfiguration: id =>
     `/api/projects/${encodeURIComponent(id)}/configuration`,
 
@@ -31,8 +50,41 @@ export const API_ENDPOINTS = {
     `/api/projects/${encodeURIComponent(id)}/skills`,
 
   validateConfiguration: id =>
-    `/api/projects/${encodeURIComponent(id)}/configuration/validate`
+    `/api/projects/${encodeURIComponent(id)}/configuration/validate`,
+
+  // Engine connection
+  projectEngine: id =>
+    `/api/projects/${encodeURIComponent(id)}/engine`,
+
+  testProjectEngine: id =>
+    `/api/projects/${encodeURIComponent(id)}/engine/test`,
+
+  // Automated project setup
+  configureProject: id =>
+    `/api/projects/${encodeURIComponent(id)}/configure`,
+
+  configurationStatus: id =>
+    `/api/projects/${encodeURIComponent(id)}/configure/status`,
+
+  // Individual setup operations
+  generateRuntimeConfig: id =>
+    `/api/projects/${encodeURIComponent(id)}/configure/runtime`,
+
+  generateProjectDocs: id =>
+    `/api/projects/${encodeURIComponent(id)}/configure/documentation`,
+
+  installProjectSkills: id =>
+    `/api/projects/${encodeURIComponent(id)}/configure/skills/install`,
+
+  // VS Code integration
+  openProjectInVSCode: id =>
+    `/api/projects/${encodeURIComponent(id)}/open-editor`
 };
+
+
+// ======================================================
+// BASE REQUEST HANDLER
+// ======================================================
 
 async function request(path, options = {}) {
   let response;
@@ -41,13 +93,16 @@ async function request(path, options = {}) {
     response = await fetch(`${API_BASE_URL}${path}`, {
       credentials: "include",
       ...options,
+
       headers: {
         ...(options.body !== undefined
           ? { "Content-Type": "application/json" }
           : {}),
+
         ...(options.headers || {})
       }
     });
+
   } catch {
     throw new Error(
       `Cannot reach backend at ${API_BASE_URL}. Check that FastAPI is running.`
@@ -59,21 +114,30 @@ async function request(path, options = {}) {
 
     try {
       const body = await response.json();
+
       message =
         body.detail ||
         body.message ||
         body.error ||
         message;
-    } catch {}
+
+    } catch {
+      // Keep default error message.
+    }
 
     throw new Error(
-      typeof message === "string" ? message : JSON.stringify(message)
+      typeof message === "string"
+        ? message
+        : JSON.stringify(message)
     );
   }
 
-  if (response.status === 204) return null;
+  if (response.status === 204) {
+    return null;
+  }
 
-  const contentType = response.headers.get("content-type") || "";
+  const contentType =
+    response.headers.get("content-type") || "";
 
   if (contentType.includes("application/json")) {
     return response.json();
@@ -82,16 +146,37 @@ async function request(path, options = {}) {
   return null;
 }
 
+
+// ======================================================
+// API METHODS
+// ======================================================
+
 export const api = {
+
+  // ----------------------------------------------------
+  // GITHUB AUTHENTICATION
+  // ----------------------------------------------------
+
   login: () =>
-    window.location.assign(`${API_BASE_URL}${API_ENDPOINTS.githubLogin}`),
+    window.location.assign(
+      `${API_BASE_URL}${API_ENDPOINTS.githubLogin}`
+    ),
 
-  me: () => request(API_ENDPOINTS.githubMe),
+  me: () =>
+    request(API_ENDPOINTS.githubMe),
 
-  repositories: () => request(API_ENDPOINTS.githubRepositories),
+  repositories: () =>
+    request(API_ENDPOINTS.githubRepositories),
 
   disconnect: () =>
-    request(API_ENDPOINTS.githubConnection, { method: "DELETE" }),
+    request(API_ENDPOINTS.githubConnection, {
+      method: "DELETE"
+    }),
+
+
+  // ----------------------------------------------------
+  // REPOSITORY CLONING
+  // ----------------------------------------------------
 
   triggerClone: payload =>
     request(API_ENDPOINTS.triggerClone, {
@@ -99,25 +184,63 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
-  projects: () => request(API_ENDPOINTS.projects),
+  cloneProgress: id =>
+    request(API_ENDPOINTS.cloneProgress(id)),
 
-  project: id => request(API_ENDPOINTS.project(id)),
 
-  cloneProgress: id => request(API_ENDPOINTS.cloneProgress(id)),
+  // ----------------------------------------------------
+  // PROJECT MANAGEMENT
+  // ----------------------------------------------------
 
-  // Agent discovery
-  agents: () => request(API_ENDPOINTS.agents),
+  projects: () =>
+    request(API_ENDPOINTS.projects),
 
-  agent: id => request(API_ENDPOINTS.agent(id)),
+  project: id =>
+    request(API_ENDPOINTS.project(id)),
 
-  // Skill discovery
-  skills: () => request(API_ENDPOINTS.skills),
+  activeProject: () =>
+    request(API_ENDPOINTS.activeProject),
 
-  skill: id => request(API_ENDPOINTS.skill(id)),
+  activateProject: id =>
+    request(API_ENDPOINTS.activateProject(id), {
+      method: "POST"
+    }),
 
-  skillDomains: () => request(API_ENDPOINTS.skillDomains),
+  deleteProject: id =>
+    request(API_ENDPOINTS.project(id), {
+      method: "DELETE"
+    }),
 
-  // Project configuration
+
+  // ----------------------------------------------------
+  // AGENT LIBRARY
+  // ----------------------------------------------------
+
+  agents: () =>
+    request(API_ENDPOINTS.agents),
+
+  agent: id =>
+    request(API_ENDPOINTS.agent(id)),
+
+
+  // ----------------------------------------------------
+  // SKILLS LIBRARY
+  // ----------------------------------------------------
+
+  skills: () =>
+    request(API_ENDPOINTS.skills),
+
+  skill: id =>
+    request(API_ENDPOINTS.skill(id)),
+
+  skillDomains: () =>
+    request(API_ENDPOINTS.skillDomains),
+
+
+  // ----------------------------------------------------
+  // PROJECT CONFIGURATION
+  // ----------------------------------------------------
+
   projectConfiguration: id =>
     request(API_ENDPOINTS.projectConfiguration(id)),
 
@@ -137,20 +260,114 @@ export const api = {
     request(API_ENDPOINTS.validateConfiguration(id), {
       method: "POST",
       body: JSON.stringify(payload)
+    }),
+
+
+  // ----------------------------------------------------
+  // ENGINE CONNECTION
+  // ----------------------------------------------------
+
+  projectEngine: id =>
+    request(API_ENDPOINTS.projectEngine(id)),
+
+  saveProjectEngine: (id, payload) =>
+    request(API_ENDPOINTS.projectEngine(id), {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
+
+  testProjectEngine: (id, payload = {}) =>
+    request(API_ENDPOINTS.testProjectEngine(id), {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+
+  // ----------------------------------------------------
+  // AUTOMATED PROJECT SETUP
+  // ----------------------------------------------------
+
+  configureProject: (id, payload = {}) =>
+    request(API_ENDPOINTS.configureProject(id), {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  configurationStatus: id =>
+    request(API_ENDPOINTS.configurationStatus(id)),
+
+
+  // ----------------------------------------------------
+  // RUNTIME CONFIGURATION
+  // ----------------------------------------------------
+
+  generateRuntimeConfig: (id, payload = {}) =>
+    request(API_ENDPOINTS.generateRuntimeConfig(id), {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+
+  // ----------------------------------------------------
+  // DOCUMENTATION GENERATION
+  // ----------------------------------------------------
+
+  generateProjectDocs: (id, payload = {}) =>
+    request(API_ENDPOINTS.generateProjectDocs(id), {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+
+  // ----------------------------------------------------
+  // SKILL INSTALLATION
+  // ----------------------------------------------------
+
+  installProjectSkills: (id, payload = {}) =>
+    request(API_ENDPOINTS.installProjectSkills(id), {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+
+  // ----------------------------------------------------
+  // VS CODE INTEGRATION
+  // ----------------------------------------------------
+
+  openProjectInVSCode: id =>
+    request(API_ENDPOINTS.openProjectInVSCode(id), {
+      method: "POST"
     })
+
 };
 
-export function unwrapList(data, keys = []) {
-  if (Array.isArray(data)) return data;
 
-  for (const key of keys) {
-    if (Array.isArray(data?.[key])) return data[key];
+// ======================================================
+// RESPONSE HELPERS
+// ======================================================
+
+export function unwrapList(data, keys = []) {
+  if (Array.isArray(data)) {
+    return data;
   }
 
-  if (Array.isArray(data?.data)) return data.data;
+  for (const key of keys) {
+    if (Array.isArray(data?.[key])) {
+      return data[key];
+    }
+  }
+
+  if (Array.isArray(data?.data)) {
+    return data.data;
+  }
 
   return [];
 }
+
+
+// ======================================================
+// REPOSITORY NORMALIZATION
+// ======================================================
 
 export function normalizeRepository(repo) {
   const fullName =
@@ -160,25 +377,54 @@ export function normalizeRepository(repo) {
 
   return {
     ...repo,
-    id: repo.id ?? repo.node_id ?? fullName,
+
+    id:
+      repo.id ??
+      repo.node_id ??
+      fullName,
+
     name:
       repo.name ||
       repo.repository_name ||
       fullName.split("/").pop() ||
       "Repository",
-    owner: repo.owner?.login || repo.owner || fullName.split("/")[0] || "",
-    description: repo.description || "No description provided",
+
+    owner:
+      repo.owner?.login ||
+      repo.owner ||
+      fullName.split("/")[0] ||
+      "",
+
+    description:
+      repo.description ||
+      "No description provided",
+
     visibility:
       repo.private === true ||
       String(repo.visibility).toLowerCase() === "private"
         ? "Private"
         : "Public",
-    language: repo.language || "Not specified",
-    branch: repo.default_branch || repo.defaultBranch || repo.branch || "main",
-    updated: repo.updated_at
-      ? `Updated ${new Date(repo.updated_at).toLocaleDateString()}`
-      : "Recently updated",
-    stars: repo.stargazers_count ?? repo.stars ?? 0,
+
+    language:
+      repo.language ||
+      "Not specified",
+
+    branch:
+      repo.default_branch ||
+      repo.defaultBranch ||
+      repo.branch ||
+      "main",
+
+    updated:
+      repo.updated_at
+        ? `Updated ${new Date(repo.updated_at).toLocaleDateString()}`
+        : "Recently updated",
+
+    stars:
+      repo.stargazers_count ??
+      repo.stars ??
+      0,
+
     full_name: fullName
   };
 }

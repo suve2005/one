@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -38,7 +37,8 @@ const initialRequirements = {
   functional_requirements: [],
   technical_constraints: "",
   assumptions: [],
-  unknowns: []
+  unknowns: [],
+  clarification_questions: []
 };
 
 async function request(path, options = {}) {
@@ -61,9 +61,14 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(
-      data.detail || data.message || `Request failed (${response.status})`
+    const error = new Error(
+      data.detail ||
+      data.message ||
+      `Request failed (${response.status})`
     );
+
+    error.status = response.status;
+    throw error;
   }
 
   return data;
@@ -99,14 +104,15 @@ function normalizeRequirements(data) {
   };
 }
 
-export default function ProjectOnboarding({ projects = [] }) {
+export default function ProjectOnboarding({
+  projects = [],
+  onContinue
+}) {
   const [screen, setScreen] = useState(0);
 
   const [projectId, setProjectId] = useState("");
   const [projectName, setProjectName] = useState("");
   const [description, setDescription] = useState("");
-
-  const [onboardingId, setOnboardingId] = useState(null);
 
   const [messages, setMessages] = useState([]);
   const [messageInput, setMessageInput] = useState("");
@@ -125,10 +131,18 @@ export default function ProjectOnboarding({ projects = [] }) {
 
   const [clarificationIndex, setClarificationIndex] = useState(0);
 
+  const [objectiveInput, setObjectiveInput] = useState("");
+  const [functionalInput, setFunctionalInput] = useState("");
+  const [assumptionInput, setAssumptionInput] = useState("");
+  const [unknownInput, setUnknownInput] = useState("");
+
   const selectedProject = useMemo(
-    () => projects.find(
-      project => String(project.id) === String(projectId)
-    ),
+    () =>
+      projects.find(
+        project =>
+          String(project.id ?? project.project_id) ===
+          String(projectId)
+      ),
     [projects, projectId]
   );
 
@@ -136,14 +150,14 @@ export default function ProjectOnboarding({ projects = [] }) {
   const currentQuestion = questions[clarificationIndex];
 
   useEffect(() => {
-    if (selectedProject) {
-      setProjectName(
-        selectedProject.name ||
-        selectedProject.project_name ||
-        selectedProject.full_name ||
-        ""
-      );
-    }
+    if (!selectedProject) return;
+
+    setProjectName(
+      selectedProject.name ||
+      selectedProject.project_name ||
+      selectedProject.full_name ||
+      ""
+    );
   }, [selectedProject]);
 
   useEffect(() => {
@@ -152,21 +166,21 @@ export default function ProjectOnboarding({ projects = [] }) {
     }
   }, [projectId]);
 
+  function clearMessages() {
+    setError("");
+    setNotice("");
+  }
+
+  function showError(err) {
+    setError(getErrorMessage(err));
+    setNotice("");
+  }
+
   function updateRequirement(field, value) {
     setRequirements(current => ({
       ...current,
       [field]: value
     }));
-  }
-
-  function showError(error) {
-    setError(getErrorMessage(error));
-    setNotice("");
-  }
-
-  function clearMessages() {
-    setError("");
-    setNotice("");
   }
 
   async function loadOnboarding() {
@@ -175,10 +189,8 @@ export default function ProjectOnboarding({ projects = [] }) {
       clearMessages();
 
       const data = await request(
-        `/api/projects/${projectId}/onboarding`
+        `/api/projects/${encodeURIComponent(projectId)}/onboarding`
       );
-
-      setOnboardingId(data.onboarding_id || data.id || null);
 
       if (data.project_name) {
         setProjectName(data.project_name);
@@ -192,7 +204,8 @@ export default function ProjectOnboarding({ projects = [] }) {
         setBriefStatus("approved");
       }
     } catch (err) {
-      if (!String(err.message).includes("404")) {
+      // A 404 means onboarding has not been created yet.
+      if (err.status !== 404) {
         showError(err);
       }
     } finally {
@@ -215,21 +228,16 @@ export default function ProjectOnboarding({ projects = [] }) {
       setLoading(true);
       clearMessages();
 
-      const data = await request(
-        "/api/projects/onboarding",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            project_id: Number(projectId),
-            project_name: projectName.trim(),
-            description: description.trim()
-          })
-        }
-      );
-
-      setOnboardingId(
-        data.onboarding_id || data.id || null
-      );
+      await request("/api/projects/onboarding", {
+        method: "POST",
+        body: JSON.stringify({
+          // Keep the project ID as a string.
+          // Backend project IDs are UUIDs.
+          project_id: projectId,
+          project_name: projectName.trim(),
+          description: description.trim()
+        })
+      });
 
       setScreen(1);
       await loadConversation();
@@ -245,18 +253,17 @@ export default function ProjectOnboarding({ projects = [] }) {
 
     try {
       const data = await request(
-        `/api/projects/${projectId}/orchestrator/messages`
+        `/api/projects/${encodeURIComponent(projectId)}/orchestrator/messages`
       );
 
-      const loadedMessages = normalizeMessages(data);
-      setMessages(loadedMessages);
+      setMessages(normalizeMessages(data));
     } catch (err) {
       showError(err);
     }
   }
 
   async function sendMessage() {
-    if (!messageInput.trim()) return;
+    if (!messageInput.trim() || !projectId) return;
 
     const content = messageInput.trim();
 
@@ -265,7 +272,7 @@ export default function ProjectOnboarding({ projects = [] }) {
       clearMessages();
 
       const data = await request(
-        `/api/projects/${projectId}/orchestrator/messages`,
+        `/api/projects/${encodeURIComponent(projectId)}/orchestrator/messages`,
         {
           method: "POST",
           body: JSON.stringify({
@@ -295,45 +302,26 @@ export default function ProjectOnboarding({ projects = [] }) {
   }
 
   async function loadRequirements() {
+    if (!projectId) return false;
+
     try {
       setLoading(true);
       clearMessages();
 
       const data = await request(
-        `/api/projects/${projectId}/requirements`
-      );
-
-      setRequirements(normalizeRequirements(data));
-    } catch (err) {
-      showError(err);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function saveRequirements() {
-    try {
-      setSaving(true);
-      clearMessages();
-
-      const data = await request(
-        `/api/projects/${projectId}/requirements`,
-        {
-          method: "PUT",
-          body: JSON.stringify(requirements)
-        }
+        `/api/projects/${encodeURIComponent(projectId)}/requirements`
       );
 
       setRequirements(
         normalizeRequirements(data.requirements || data)
       );
 
-      setNotice("Requirements saved successfully.");
-      setScreen(3);
+      return true;
     } catch (err) {
       showError(err);
+      return false;
     } finally {
-      setSaving(false);
+      setLoading(false);
     }
   }
 
@@ -345,7 +333,7 @@ export default function ProjectOnboarding({ projects = [] }) {
       setBriefStatus("generating");
 
       const data = await request(
-        `/api/projects/${projectId}/brief/generate`,
+        `/api/projects/${encodeURIComponent(projectId)}/brief/generate`,
         {
           method: "POST",
           body: JSON.stringify({})
@@ -362,9 +350,11 @@ export default function ProjectOnboarding({ projects = [] }) {
         setBrief(generatedBrief);
         setBriefStatus("generated");
         setScreen(5);
+        setNotice("Project brief generated successfully.");
       } else {
+        setBriefStatus("generating");
         setNotice(
-          "Brief generation was submitted. Retrieve the brief when processing completes."
+          "Brief generation was submitted. Check its status shortly."
         );
       }
     } catch (err) {
@@ -375,13 +365,50 @@ export default function ProjectOnboarding({ projects = [] }) {
     }
   }
 
+  async function saveRequirements({
+    generateAfterSave = false
+  } = {}) {
+    if (!projectId) {
+      setError("Please select a project first.");
+      return;
+    }
+
+    try {
+      setSaving(true);
+      clearMessages();
+
+      const data = await request(
+        `/api/projects/${encodeURIComponent(projectId)}/requirements`,
+        {
+          method: "PUT",
+          body: JSON.stringify(requirements)
+        }
+      );
+
+      setRequirements(
+        normalizeRequirements(data.requirements || data)
+      );
+
+      if (generateAfterSave) {
+        await generateBrief();
+      } else {
+        setNotice("Requirements saved successfully.");
+        setScreen(3);
+      }
+    } catch (err) {
+      showError(err);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function loadBrief() {
     try {
       setLoading(true);
       clearMessages();
 
       const data = await request(
-        `/api/projects/${projectId}/brief`
+        `/api/projects/${encodeURIComponent(projectId)}/brief`
       );
 
       setBrief(
@@ -393,23 +420,24 @@ export default function ProjectOnboarding({ projects = [] }) {
 
       setBriefStatus(data.status || "generated");
 
-      if (data.status === "approved") {
-        setBriefStatus("approved");
-      }
+      return true;
     } catch (err) {
       showError(err);
+      return false;
     } finally {
       setLoading(false);
     }
   }
 
   async function saveBrief() {
+    if (!brief.trim()) return;
+
     try {
       setSaving(true);
       clearMessages();
 
       await request(
-        `/api/projects/${projectId}/brief`,
+        `/api/projects/${encodeURIComponent(projectId)}/brief`,
         {
           method: "PUT",
           body: JSON.stringify({
@@ -419,7 +447,7 @@ export default function ProjectOnboarding({ projects = [] }) {
         }
       );
 
-      setNotice("Project brief saved.");
+      setNotice("Project brief saved successfully.");
     } catch (err) {
       showError(err);
     } finally {
@@ -433,7 +461,7 @@ export default function ProjectOnboarding({ projects = [] }) {
       clearMessages();
 
       await request(
-        `/api/projects/${projectId}/brief/approve`,
+        `/api/projects/${encodeURIComponent(projectId)}/brief/approve`,
         {
           method: "POST",
           body: JSON.stringify({})
@@ -451,21 +479,33 @@ export default function ProjectOnboarding({ projects = [] }) {
   }
 
   async function openClarification() {
-    await loadRequirements();
-    setScreen(2);
+    const loaded = await loadRequirements();
+
+    if (loaded) {
+      setClarificationIndex(0);
+      setScreen(2);
+    }
   }
 
   async function openUnderstanding() {
-    await loadRequirements();
-    setScreen(3);
+    const loaded = await loadRequirements();
+
+    if (loaded) {
+      setScreen(3);
+    }
   }
 
   async function openReview() {
-    await loadBrief();
-    setScreen(5);
+    const loaded = await loadBrief();
+
+    if (loaded) {
+      setScreen(5);
+    }
   }
 
   function downloadBrief() {
+    if (!brief) return;
+
     const file = new Blob([brief], {
       type: "text/markdown;charset=utf-8"
     });
@@ -475,7 +515,9 @@ export default function ProjectOnboarding({ projects = [] }) {
 
     link.href = url;
     link.download = "project_brief.md";
+    document.body.appendChild(link);
     link.click();
+    link.remove();
 
     URL.revokeObjectURL(url);
   }
@@ -487,26 +529,36 @@ export default function ProjectOnboarding({ projects = [] }) {
     }
   }
 
-  const addListItem = (field, value) => {
+  function addListItem(field, value) {
     if (!value.trim()) return;
 
     updateRequirement(field, [
       ...normalizeArray(requirements[field]),
       value.trim()
     ]);
-  };
+  }
 
-  const removeListItem = (field, index) => {
+  function removeListItem(field, index) {
     updateRequirement(
       field,
       requirements[field].filter((_, i) => i !== index)
     );
-  };
+  }
 
-  const [objectiveInput, setObjectiveInput] = useState("");
-  const [functionalInput, setFunctionalInput] = useState("");
-  const [assumptionInput, setAssumptionInput] = useState("");
-  const [unknownInput, setUnknownInput] = useState("");
+  function updateClarificationAnswer(value) {
+    const updated = [...questions];
+
+    const question = currentQuestion;
+
+    updated[clarificationIndex] = {
+      ...(typeof question === "object"
+        ? question
+        : { question }),
+      answer: value
+    };
+
+    updateRequirement("clarification_questions", updated);
+  }
 
   return (
     <div className="page-wrap phase3-workspace">
@@ -517,16 +569,11 @@ export default function ProjectOnboarding({ projects = [] }) {
           padding-bottom: 48px;
         }
 
-        /* HORIZONTAL SEVEN-STEP PROGRESS */
-
         .phase3-progress-scroll {
           width: 100%;
           overflow-x: auto;
-          overflow-y: hidden;
           margin: 26px 0 30px;
           padding: 5px 0 10px;
-          scrollbar-width: thin;
-          scrollbar-color: var(--border, #444) transparent;
         }
 
         .phase3-progress {
@@ -559,7 +606,7 @@ export default function ProjectOnboarding({ projects = [] }) {
           width: calc((100% - 100% / 7) * var(--progress));
           background: var(--accent, #aa3bff);
           border-radius: 10px;
-          transition: width 0.3s ease;
+          transition: width .3s ease;
         }
 
         .phase3-step {
@@ -593,7 +640,6 @@ export default function ProjectOnboarding({ projects = [] }) {
           color: var(--text-muted, #888);
           font-size: 11px;
           font-weight: 700;
-          transition: all 0.2s ease;
         }
 
         .phase3-step span {
@@ -604,21 +650,13 @@ export default function ProjectOnboarding({ projects = [] }) {
           overflow-wrap: anywhere;
         }
 
-        .phase3-step.active {
+        .phase3-step.active,
+        .phase3-step.complete {
           color: var(--text, #fff);
           font-weight: 700;
         }
 
-        .phase3-step.active .phase3-step-marker {
-          border-color: var(--accent, #aa3bff);
-          background: var(--accent, #aa3bff);
-          color: white;
-        }
-
-        .phase3-step.complete {
-          color: var(--text, #ddd);
-        }
-
+        .phase3-step.active .phase3-step-marker,
         .phase3-step.complete .phase3-step-marker {
           border-color: var(--accent, #aa3bff);
           background: var(--accent, #aa3bff);
@@ -837,6 +875,18 @@ export default function ProjectOnboarding({ projects = [] }) {
           margin: 0 0 9px;
         }
 
+        .phase3-summary-item textarea {
+          width: 100%;
+          min-height: 100px;
+          color: var(--text, #f5f3f8);
+          background: var(--input-bg, var(--surface, #111));
+          border: 1px solid var(--border, #39343f);
+          border-radius: 9px;
+          padding: 12px;
+          box-sizing: border-box;
+          font: inherit;
+        }
+
         .phase3-summary-item p,
         .phase3-summary-item li {
           font-size: 13px;
@@ -875,10 +925,6 @@ export default function ProjectOnboarding({ projects = [] }) {
         .phase3-generation {
           text-align: center;
           padding: 55px 20px;
-        }
-
-        .phase3-generation svg {
-          margin-bottom: 16px;
         }
 
         .phase3-approved {
@@ -921,6 +967,11 @@ export default function ProjectOnboarding({ projects = [] }) {
           .phase3-message {
             max-width: 95%;
           }
+
+          .phase3-chat-input {
+            flex-direction: column;
+            align-items: stretch;
+          }
         }
       `}</style>
 
@@ -959,7 +1010,6 @@ export default function ProjectOnboarding({ projects = [] }) {
                   index + 1
                 )}
               </div>
-
               <span>{label}</span>
             </button>
           ))}
@@ -996,13 +1046,19 @@ export default function ProjectOnboarding({ projects = [] }) {
               onChange={e => setProjectId(e.target.value)}
             >
               <option value="">Choose a cloned project</option>
-              {projects.map(project => (
-                <option key={project.id} value={project.id}>
-                  {project.full_name ||
-                    project.name ||
-                    project.project_name}
-                </option>
-              ))}
+
+              {projects.map(project => {
+                const id = project.id ?? project.project_id;
+
+                return (
+                  <option key={id} value={id}>
+                    {project.full_name ||
+                      project.name ||
+                      project.project_name ||
+                      id}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -1011,7 +1067,8 @@ export default function ProjectOnboarding({ projects = [] }) {
               <div>
                 <strong>
                   {selectedProject.name ||
-                    selectedProject.project_name}
+                    selectedProject.project_name ||
+                    selectedProject.full_name}
                 </strong>
                 <div className="phase3-muted">
                   {selectedProject.full_name ||
@@ -1045,10 +1102,11 @@ export default function ProjectOnboarding({ projects = [] }) {
             <span className="phase3-muted">
               Your project information will be saved by the backend.
             </span>
+
             <button
               className="phase3-primary"
               onClick={startOnboarding}
-              disabled={loading}
+              disabled={loading || !projectId}
             >
               {loading ? "Starting..." : "Continue"}
               <ArrowRight size={16} />
@@ -1104,9 +1162,7 @@ export default function ProjectOnboarding({ projects = [] }) {
                     isUser ? "user" : "assistant"
                   }`}
                 >
-                  <small>
-                    {isUser ? "YOU" : "ORCHESTRATOR"}
-                  </small>
+                  <small>{isUser ? "YOU" : "ORCHESTRATOR"}</small>
                   {message.content ||
                     message.message ||
                     message.text ||
@@ -1128,6 +1184,7 @@ export default function ProjectOnboarding({ projects = [] }) {
                 }
               }}
             />
+
             <button
               className="phase3-primary"
               onClick={sendMessage}
@@ -1149,11 +1206,14 @@ export default function ProjectOnboarding({ projects = [] }) {
             >
               <ArrowLeft size={15} /> Back
             </button>
+
             <button
               className="phase3-primary"
               onClick={openClarification}
+              disabled={loading}
             >
-              Continue to clarification <ArrowRight size={15} />
+              Continue to clarification
+              <ArrowRight size={15} />
             </button>
           </div>
         </section>
@@ -1174,6 +1234,7 @@ export default function ProjectOnboarding({ projects = [] }) {
                 <div className="phase3-muted">
                   QUESTION {clarificationIndex + 1} OF {questions.length}
                 </div>
+
                 <h3>
                   {typeof currentQuestion === "string"
                     ? currentQuestion
@@ -1188,20 +1249,10 @@ export default function ProjectOnboarding({ projects = [] }) {
                         <input
                           type="radio"
                           name={`question-${clarificationIndex}`}
-                          checked={
-                            currentQuestion.answer === option
+                          checked={currentQuestion.answer === option}
+                          onChange={() =>
+                            updateClarificationAnswer(option)
                           }
-                          onChange={() => {
-                            const updated = [...questions];
-                            updated[clarificationIndex] = {
-                              ...currentQuestion,
-                              answer: option
-                            };
-                            updateRequirement(
-                              "clarification_questions",
-                              updated
-                            );
-                          }}
                         />
                         {option}
                       </label>
@@ -1213,19 +1264,9 @@ export default function ProjectOnboarding({ projects = [] }) {
                   <label>YOUR ANSWER</label>
                   <textarea
                     value={currentQuestion?.answer || ""}
-                    onChange={e => {
-                      const updated = [...questions];
-                      updated[clarificationIndex] = {
-                        ...(typeof currentQuestion === "object"
-                          ? currentQuestion
-                          : { question: currentQuestion }),
-                        answer: e.target.value
-                      };
-                      updateRequirement(
-                        "clarification_questions",
-                        updated
-                      );
-                    }}
+                    onChange={e =>
+                      updateClarificationAnswer(e.target.value)
+                    }
                     placeholder="Enter your answer..."
                   />
                 </div>
@@ -1249,12 +1290,13 @@ export default function ProjectOnboarding({ projects = [] }) {
                       setClarificationIndex(index => index + 1)
                     }
                   >
-                    Next question <ArrowRight size={15} />
+                    Next question
+                    <ArrowRight size={15} />
                   </button>
                 ) : (
                   <button
                     className="phase3-primary"
-                    onClick={saveRequirements}
+                    onClick={() => saveRequirements()}
                     disabled={saving}
                   >
                     {saving ? "Saving..." : "Save answers"}
@@ -1268,15 +1310,27 @@ export default function ProjectOnboarding({ projects = [] }) {
               <MessageSquare size={22} />
               <h3>No clarification questions available yet</h3>
               <p className="phase3-muted">
-                Continue the Orchestrator conversation to obtain clarification
-                questions, or provide the requirements directly below.
+                You can continue the Orchestrator conversation or proceed
+                directly to project understanding.
               </p>
-              <button
-                className="phase3-secondary"
-                onClick={() => setScreen(1)}
-              >
-                Return to conversation
-              </button>
+
+              <div className="phase3-actions">
+                <button
+                  className="phase3-secondary"
+                  onClick={() => setScreen(1)}
+                >
+                  Return to conversation
+                </button>
+
+                <button
+                  className="phase3-primary"
+                  onClick={openUnderstanding}
+                  disabled={loading}
+                >
+                  Continue to project understanding
+                  <ArrowRight size={15} />
+                </button>
+              </div>
             </div>
           )}
 
@@ -1330,19 +1384,26 @@ export default function ProjectOnboarding({ projects = [] }) {
 
             <div className="phase3-summary-item">
               <h3>Main objectives</h3>
+
               {requirements.objectives.map((item, index) => (
                 <div className="phase3-list-item" key={index}>
                   <span>{item}</span>
-                  <button onClick={() =>
-                    removeListItem("objectives", index)
-                  }>Remove</button>
+                  <button
+                    onClick={() =>
+                      removeListItem("objectives", index)
+                    }
+                  >
+                    Remove
+                  </button>
                 </div>
               ))}
+
               <input
                 value={objectiveInput}
                 onChange={e => setObjectiveInput(e.target.value)}
                 placeholder="Add an objective"
               />
+
               <button
                 className="phase3-secondary"
                 onClick={() => {
@@ -1356,21 +1417,31 @@ export default function ProjectOnboarding({ projects = [] }) {
 
             <div className="phase3-summary-item">
               <h3>Functional requirements</h3>
+
               {requirements.functional_requirements.map(
                 (item, index) => (
                   <div className="phase3-list-item" key={index}>
                     <span>{item}</span>
-                    <button onClick={() =>
-                      removeListItem("functional_requirements", index)
-                    }>Remove</button>
+                    <button
+                      onClick={() =>
+                        removeListItem(
+                          "functional_requirements",
+                          index
+                        )
+                      }
+                    >
+                      Remove
+                    </button>
                   </div>
                 )
               )}
+
               <input
                 value={functionalInput}
                 onChange={e => setFunctionalInput(e.target.value)}
                 placeholder="Add a requirement"
               />
+
               <button
                 className="phase3-secondary"
                 onClick={() => {
@@ -1387,19 +1458,26 @@ export default function ProjectOnboarding({ projects = [] }) {
 
             <div className="phase3-summary-item">
               <h3>Assumptions</h3>
+
               {requirements.assumptions.map((item, index) => (
                 <div className="phase3-list-item" key={index}>
                   <span>{item}</span>
-                  <button onClick={() =>
-                    removeListItem("assumptions", index)
-                  }>Remove</button>
+                  <button
+                    onClick={() =>
+                      removeListItem("assumptions", index)
+                    }
+                  >
+                    Remove
+                  </button>
                 </div>
               ))}
+
               <input
                 value={assumptionInput}
                 onChange={e => setAssumptionInput(e.target.value)}
                 placeholder="Add an assumption"
               />
+
               <button
                 className="phase3-secondary"
                 onClick={() => {
@@ -1413,19 +1491,26 @@ export default function ProjectOnboarding({ projects = [] }) {
 
             <div className="phase3-summary-item">
               <h3>Unknowns and open questions</h3>
+
               {requirements.unknowns.map((item, index) => (
                 <div className="phase3-list-item" key={index}>
                   <span>{item}</span>
-                  <button onClick={() =>
-                    removeListItem("unknowns", index)
-                  }>Remove</button>
+                  <button
+                    onClick={() =>
+                      removeListItem("unknowns", index)
+                    }
+                  >
+                    Remove
+                  </button>
                 </div>
               ))}
+
               <input
                 value={unknownInput}
                 onChange={e => setUnknownInput(e.target.value)}
                 placeholder="Add an unknown"
               />
+
               <button
                 className="phase3-secondary"
                 onClick={() => {
@@ -1445,12 +1530,17 @@ export default function ProjectOnboarding({ projects = [] }) {
             >
               <ArrowLeft size={15} /> Back
             </button>
+
             <button
               className="phase3-primary"
-              onClick={saveRequirements}
-              disabled={saving}
+              onClick={() =>
+                saveRequirements({ generateAfterSave: true })
+              }
+              disabled={saving || loading}
             >
-              {saving ? "Saving..." : "Save and generate brief"}
+              {saving || loading
+                ? "Saving..."
+                : "Save and generate brief"}
               <ArrowRight size={15} />
             </button>
           </div>
@@ -1466,47 +1556,60 @@ export default function ProjectOnboarding({ projects = [] }) {
                 size={42}
                 className="phase3-spinner"
               />
+
               <h2>Preparing your Project Brief</h2>
+
               <p className="phase3-muted">
                 The backend is processing your project information.
-                This screen will move to review when the brief is ready.
+                Check the status when processing completes.
               </p>
+
               <button
                 className="phase3-secondary"
                 onClick={openReview}
+                disabled={loading}
               >
-                <RefreshCw size={15} /> Check generation status
+                <RefreshCw size={15} />
+                Check generation status
               </button>
             </>
           ) : briefStatus === "error" ? (
             <>
               <AlertCircle size={40} />
+
               <h2>Brief generation failed</h2>
+
               <p className="phase3-muted">
                 Review the error and try generating the brief again.
               </p>
+
               <button
                 className="phase3-primary"
                 onClick={generateBrief}
               >
-                Try again <RefreshCw size={15} />
+                Try again
+                <RefreshCw size={15} />
               </button>
             </>
           ) : (
             <>
               <FileText size={42} />
+
               <h2>Generate your Project Brief</h2>
+
               <p className="phase3-muted">
                 The Orchestrator will organize the confirmed project
                 information into project_brief.md. Unresolved items will
                 remain identified as unknowns.
               </p>
+
               <button
                 className="phase3-primary"
                 onClick={generateBrief}
                 disabled={loading}
               >
-                Generate Project Brief <Sparkles size={16} />
+                Generate Project Brief
+                <Sparkles size={16} />
               </button>
             </>
           )}
@@ -1523,6 +1626,7 @@ export default function ProjectOnboarding({ projects = [] }) {
                 Review and edit the generated Markdown document.
               </p>
             </div>
+
             <span className="state-badge good">
               {briefStatus === "approved" ? "Approved" : "Generated"}
             </span>
@@ -1530,21 +1634,25 @@ export default function ProjectOnboarding({ projects = [] }) {
 
           <div className="phase3-repo">
             <FileText size={23} />
+
             <div style={{ flex: 1 }}>
               <strong>project_brief.md</strong>
               <div className="phase3-muted">Markdown document</div>
             </div>
+
             <button
               className="phase3-secondary"
               onClick={downloadBrief}
               disabled={!brief}
             >
-              <Download size={15} /> Download
+              <Download size={15} />
+              Download
             </button>
           </div>
 
           <div className="phase3-field">
             <label>PROJECT BRIEF CONTENT</label>
+
             <textarea
               className="phase3-editor"
               value={brief}
@@ -1558,23 +1666,31 @@ export default function ProjectOnboarding({ projects = [] }) {
               className="phase3-secondary"
               onClick={() => setScreen(3)}
             >
-              <ArrowLeft size={15} /> Back
+              <ArrowLeft size={15} />
+              Back
             </button>
 
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <div style={{
+              display: "flex",
+              gap: 10,
+              flexWrap: "wrap"
+            }}>
               <button
                 className="phase3-secondary"
                 onClick={saveBrief}
                 disabled={saving || !brief.trim()}
               >
-                <Save size={15} /> Save changes
+                <Save size={15} />
+                Save changes
               </button>
+
               <button
                 className="phase3-primary"
                 onClick={approveBrief}
                 disabled={saving || !brief.trim()}
               >
-                Approve Project Brief <Check size={15} />
+                Approve Project Brief
+                <Check size={15} />
               </button>
             </div>
           </div>
@@ -1590,6 +1706,7 @@ export default function ProjectOnboarding({ projects = [] }) {
             </div>
 
             <h2>Project Brief approved</h2>
+
             <p className="phase3-muted">
               Your project requirements have been reviewed and approved.
             </p>
@@ -1597,10 +1714,12 @@ export default function ProjectOnboarding({ projects = [] }) {
 
           <div className="phase3-repo">
             <FileCheck size={24} />
+
             <div style={{ flex: 1 }}>
               <strong>project_brief.md</strong>
               <div className="phase3-muted">{projectName}</div>
             </div>
+
             <span className="state-badge good">Approved</span>
           </div>
 
@@ -1609,6 +1728,7 @@ export default function ProjectOnboarding({ projects = [] }) {
               <h3>Project status</h3>
               <p>Onboarded</p>
             </div>
+
             <div className="phase3-summary-item">
               <h3>Brief status</h3>
               <p>Approved</p>
@@ -1620,17 +1740,24 @@ export default function ProjectOnboarding({ projects = [] }) {
               className="phase3-secondary"
               onClick={() => setScreen(5)}
             >
-              <ArrowLeft size={15} /> View brief
+              <ArrowLeft size={15} />
+              View brief
             </button>
+
             <button
               className="phase3-primary"
               onClick={() => {
-                setNotice(
-                  "Project onboarding is complete. You can continue to the next workspace phase."
-                );
+                if (onContinue) {
+                  onContinue();
+                } else {
+                  setNotice(
+                    "Project onboarding is complete. You can continue to the next workspace section."
+                  );
+                }
               }}
             >
-              Continue to next phase <ArrowRight size={15} />
+              Continue to next phase
+              <ArrowRight size={15} />
             </button>
           </div>
         </section>

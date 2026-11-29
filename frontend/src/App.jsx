@@ -1,15 +1,45 @@
 
 import { useMemo, useState, useEffect } from "react";
 import {
-  GitBranch, Github, FolderGit2, Search, ChevronRight,
-  UserRound, Settings, Check, X, ArrowLeft, ArrowRight,
-  ShieldCheck, LockKeyhole, Globe2, Star, Folder, HardDrive,
-  LoaderCircle, CircleCheck, Copy, ExternalLink, RefreshCw,
-  MoreHorizontal, Menu, Sun, Moon, SlidersHorizontal,
-  ClipboardCheck, FileText, Bot, Wrench
+  GitBranch,
+  Github,
+  FolderGit2,
+  Search,
+  ChevronRight,
+  UserRound,
+  Settings,
+  Check,
+  X,
+  ArrowLeft,
+  ArrowRight,
+  ShieldCheck,
+  LockKeyhole,
+  Globe2,
+  Star,
+  Folder,
+  HardDrive,
+  LoaderCircle,
+  CircleCheck,
+  Copy,
+  ExternalLink,
+  RefreshCw,
+  MoreHorizontal,
+  Menu,
+  Sun,
+  Moon,
+  SlidersHorizontal,
+  ClipboardCheck,
+  FileText,
+  Bot,
+  Wrench,
+  Cpu
 } from "lucide-react";
 
-import { api, normalizeRepository, unwrapList } from "./api";
+import {
+  api,
+  normalizeRepository,
+  unwrapList
+} from "./api";
 
 import AgentLibrary from "./AgentLibrary";
 import SkillsLibrary from "./SkillsLibrary";
@@ -17,12 +47,12 @@ import ProjectConfiguration from "./ProjectConfiguration";
 import CompatibilityValidation from "./CompatibilityValidation";
 import ConfigurationSummary from "./ConfigurationSummary";
 import ProjectOnboarding from "./ProjectOnboarding";
+import Engine from "./Engine";
 
 const steps = [
-  "Repository validated",
-  "Destination created",
-  "Downloading repository",
-  "Finalizing project"
+  "Clone job created",
+  "Cloning repository",
+  "Clone completed"
 ];
 
 export default function App() {
@@ -38,6 +68,8 @@ export default function App() {
   const [apiError, setApiError] = useState("");
 
   const [cloneJobId, setCloneJobId] = useState(null);
+  const [cloneJobStatus, setCloneJobStatus] = useState("idle");
+
   const [projectDetails, setProjectDetails] = useState(null);
 
   const [selected, setSelected] = useState(null);
@@ -80,7 +112,9 @@ export default function App() {
 
     try {
       localStorage.setItem("ai-workspace-theme", theme);
-    } catch {}
+    } catch {
+      // Ignore unavailable local storage.
+    }
   }, [theme]);
 
   // Load GitHub account, repositories and cloned projects
@@ -142,7 +176,9 @@ export default function App() {
         );
       } catch (error) {
         if (!cancelled) {
-          setApiError(error.message);
+          setApiError(
+            error?.message || "Unable to load workspace data."
+          );
         }
       } finally {
         if (!cancelled) {
@@ -178,6 +214,7 @@ export default function App() {
 
         if (cancelled) return;
 
+        // Backend returns CloneProgressResponse directly.
         const job = result?.job || result?.data || result;
 
         const value = Number(
@@ -195,8 +232,10 @@ export default function App() {
         );
 
         const status = String(
-          job?.status || job?.state || "running"
+          job?.status || job?.state || "pending"
         ).toLowerCase();
+
+        setCloneJobStatus(status);
 
         const detail =
           job?.current_step ||
@@ -205,15 +244,19 @@ export default function App() {
 
         setCloneStatusText(
           detail ||
-          (status === "running"
-            ? "Cloning repository…"
-            : `Clone status: ${status}`)
+          (status === "pending"
+            ? "Waiting to start..."
+            : status === "cloning"
+              ? "Cloning repository..."
+              : `Clone status: ${status}`)
         );
 
+        // Successful clone
         if (
           ["completed", "complete", "success", "succeeded"].includes(status)
         ) {
           setProgress(100);
+          setCloneJobStatus("completed");
           setCloneStatusText("Clone completed successfully.");
 
           try {
@@ -243,10 +286,14 @@ export default function App() {
           return;
         }
 
+        // Failed or cancelled clone
         if (
           ["failed", "error", "cancelled", "canceled"].includes(status)
         ) {
+          setCloneJobStatus("failed");
+
           setErrorText(
+            job?.error_message ||
             job?.error ||
             job?.message ||
             "The repository could not be cloned."
@@ -259,8 +306,10 @@ export default function App() {
         }
       } catch (error) {
         if (!cancelled) {
+          setCloneJobStatus("failed");
+
           setErrorText(
-            error.message ||
+            error?.message ||
             "Unable to retrieve cloning progress."
           );
 
@@ -305,6 +354,7 @@ export default function App() {
       );
 
       setCloneState("error");
+      setCloneJobStatus("failed");
       setPage("error");
 
       return;
@@ -316,6 +366,7 @@ export default function App() {
       );
 
       setCloneState("error");
+      setCloneJobStatus("failed");
       setPage("error");
 
       return;
@@ -328,6 +379,7 @@ export default function App() {
 
       setCloneStatusText("Submitting clone request…");
       setCloneJobId(null);
+      setCloneJobStatus("submitting");
 
       setCloneState("running");
       setPage("progress");
@@ -342,6 +394,7 @@ export default function App() {
       });
 
       const job = result?.job || result?.data || result;
+
       const jobId = job?.job_id;
 
       if (
@@ -355,6 +408,12 @@ export default function App() {
       }
 
       setCloneJobId(jobId);
+
+      const initialStatus = String(
+        job?.status || "pending"
+      ).toLowerCase();
+
+      setCloneJobStatus(initialStatus);
 
       const initialProgress = Number(
         job?.progress ??
@@ -371,14 +430,16 @@ export default function App() {
 
       setCloneStatusText(
         job?.message ||
-        job?.status ||
-        "Clone job started. Waiting for progress updates…"
+        (initialStatus === "pending"
+          ? "Clone job created. Waiting to start..."
+          : "Clone job started. Waiting for progress updates...")
       );
     } catch (error) {
       setErrorText(
-        error.message || "Unable to start the clone job."
+        error?.message || "Unable to start the clone job."
       );
 
+      setCloneJobStatus("failed");
       setCloneState("error");
       setPage("error");
     }
@@ -393,19 +454,25 @@ export default function App() {
 
     setFolderName(selected.name);
     setCloneState("idle");
+    setCloneJobStatus("idle");
     setPage("clone");
   };
 
-  // Phase 1 navigation
+  // Navigation: repository and onboarding
   const phase1Items = [
     {
       id: "repositories",
       label: "Clone Repositories",
       icon: <FolderGit2 size={17} />
+    },
+    {
+      id: "onboarding",
+      label: "Project Onboarding",
+      icon: <FileText size={17} />
     }
   ];
 
-  // Phase 2 navigation
+  // Navigation: agent configuration workspace
   const phase2Items = [
     {
       id: "agents",
@@ -416,6 +483,11 @@ export default function App() {
       id: "skills",
       label: "Skills Library",
       icon: <Wrench size={17} />
+    },
+    {
+      id: "engine",
+      label: "Engine",
+      icon: <Cpu size={17} />
     },
     {
       id: "configuration",
@@ -433,25 +505,6 @@ export default function App() {
       icon: <FileText size={17} />
     }
   ];
-
-  // Phase 3 navigation
-  const phase3Items = [
-    {
-      id: "onboarding",
-      label: "Project Onboarding",
-      icon: <FileText size={17} />
-    }
-  ];
-
-  const isRepositoryPage = [
-    "repositories",
-    "details",
-    "clone",
-    "progress",
-    "success",
-    "error",
-    "project-details"
-  ].includes(page);
 
   const renderNavigationItems = items =>
     items.map(item => (
@@ -526,6 +579,7 @@ export default function App() {
           <button
             className="avatar"
             onClick={() => setPage("account")}
+            aria-label="Open account"
           >
             H
           </button>
@@ -536,25 +590,21 @@ export default function App() {
 
         {/* SIDEBAR */}
         <aside className={`sidebar ${mobileNav ? "show" : ""}`}>
+          <br />
 
-          {/* PHASE 1 */}
+          {/* REPOSITORY AND ONBOARDING */}
           <nav>
             {renderNavigationItems(phase1Items)}
           </nav>
 
-          {/* PHASE 2 */}
+          {/* AGENT CONFIGURATION WORKSPACE */}
           <nav>
             <div className="side-label phase2-sidebar-label">
-              <br></br>
+              <br />
               AGENT CONFIGURATION WORKSPACE
             </div>
 
             {renderNavigationItems(phase2Items)}
-          </nav>
-
-          {/* PHASE 3 */}
-          <nav>
-            {renderNavigationItems(phase3Items)}
           </nav>
 
           <div className="sidebar-bottom">
@@ -599,7 +649,7 @@ export default function App() {
         {/* MAIN CONTENT */}
         <main className="main-area">
 
-          {/* PHASE 1: REPOSITORIES */}
+          {/* REPOSITORIES */}
           {page === "repositories" && (
             <div className="page-wrap">
 
@@ -754,7 +804,10 @@ export default function App() {
                           SELECTED REPOSITORY
                         </span>
 
-                        <button className="more-button">
+                        <button
+                          className="more-button"
+                          aria-label="More repository options"
+                        >
                           <MoreHorizontal size={18} />
                         </button>
                       </div>
@@ -884,34 +937,38 @@ export default function App() {
             </div>
           )}
 
-          {/* PHASE 2: AGENT LIBRARY */}
-          {page === "agents" && (
-            <AgentLibrary />
+          {/* PROJECT ONBOARDING */}
+          {page === "onboarding" && (
+            <ProjectOnboarding projects={projects} />
           )}
 
-          {/* PHASE 2: SKILLS LIBRARY */}
-          {page === "skills" && (
-            <SkillsLibrary />
+          {/* AGENT LIBRARY */}
+          {page === "agents" && <AgentLibrary />}
+
+          {/* SKILLS LIBRARY */}
+          {page === "skills" && <SkillsLibrary />}
+
+          {/* ENGINE CONNECTION */}
+          {page === "engine" && (
+            <Engine
+              projects={projects}
+              onNavigate={setPage}
+            />
           )}
 
-          {/* PHASE 2: CONFIGURATION */}
+          {/* CONFIGURATION */}
           {page === "configuration" && (
             <ProjectConfiguration projects={projects} />
           )}
 
-          {/* PHASE 2: COMPATIBILITY AND VALIDATION */}
+          {/* COMPATIBILITY AND VALIDATION */}
           {page === "validation" && (
             <CompatibilityValidation projects={projects} />
           )}
 
-          {/* PHASE 2: CONFIGURATION SUMMARY */}
+          {/* CONFIGURATION SUMMARY */}
           {page === "summary" && (
             <ConfigurationSummary projects={projects} />
-          )}
-
-          {/* PHASE 3: PROJECT ONBOARDING */}
-          {page === "onboarding" && (
-            <ProjectOnboarding projects={projects} />
           )}
 
           {/* ACCOUNT */}
@@ -1156,7 +1213,11 @@ export default function App() {
 
                   <span className="state-badge running">
                     <span className="pulse-dot" />
-                    In progress
+                    {cloneJobStatus === "pending"
+                      ? "Waiting"
+                      : cloneJobStatus === "submitting"
+                        ? "Submitting"
+                        : "In progress"}
                   </span>
                 </div>
 
@@ -1170,20 +1231,40 @@ export default function App() {
                 </div>
 
                 <div className="step-list">
-                  {steps.map((s, i) => {
+                  {steps.map((step, index) => {
+                    const jobCreated = [
+                      "pending",
+                      "cloning",
+                      "completed"
+                    ].includes(cloneJobStatus);
+
+                    const cloning =
+                      cloneJobStatus === "cloning";
+
+                    const completed =
+                      cloneJobStatus === "completed";
+
                     const done =
-                      progress >= [0, 20, 100, 100][i] &&
-                      (i < 2 || progress === 100);
+                      index === 0
+                        ? jobCreated
+                        : index === 1 || index === 2
+                          ? completed
+                          : false;
 
                     const active =
-                      (i === 2 && progress < 100 && progress >= 20) ||
-                      (i === 3 && progress === 100);
+                      (index === 0 &&
+                        cloneJobStatus === "submitting") ||
+                      (index === 1 && cloning);
 
                     return (
-                      <div className="step-row" key={s}>
+                      <div className="step-row" key={step}>
                         <span
                           className={`step-icon ${
-                            done ? "done" : active ? "active" : ""
+                            done
+                              ? "done"
+                              : active
+                                ? "active"
+                                : ""
                           }`}
                         >
                           {done ? (
@@ -1196,7 +1277,7 @@ export default function App() {
                           ) : null}
                         </span>
 
-                        <span>{s}</span>
+                        <span>{step}</span>
 
                         <small>
                           {done
@@ -1473,7 +1554,10 @@ export default function App() {
           <span className="toast-dot" />
           {notice}
 
-          <button onClick={() => setNotice("")}>
+          <button
+            onClick={() => setNotice("")}
+            aria-label="Dismiss notification"
+          >
             <X size={14} />
           </button>
         </div>

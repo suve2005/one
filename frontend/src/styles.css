@@ -2932,3 +2932,923 @@ h1 {
     max-width: 95%;
   }
 }
+
+
+/* =========================================================
+   AI ENGINE CONFIGURATION
+   Consistent with the application's global styles
+========================================================= */
+
+.engine-page {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 30px 34px 40px;
+  color: var(--text, #e8edf5);
+  font-family: "DM Sans", sans-serif;
+}
+
+/* =========================================================
+   PAGE HEADER
+========================================================= */
+
+.engine-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 26px;
+}
+
+.engine-eyebrow {
+  margin-bottom: 9px;
+  color: var(--accent, #7897ee);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+}
+
+.engine-heading h1 {
+  margin: 0;
+  color: var(--text, #e8edf5);
+  font-size: 29px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.7px;
+}
+
+.engine-heading p {
+  margin: 9px 0 0;
+  color: var(--muted, #8290a5);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.engine-heading-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 54px;
+  height: 54px;
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.12));
+  border: 1px solid var(--border, #252f3e);
+  border-radius: 13px;
+}
+
+/* =========================================================
+   INFORMATION NOTICE
+========================================================= */
+
+.engine-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  margin-bottom: 22px;
+  padding: 17px 19px;
+  color: var(--text, #e8edf5);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.09));
+  border: 1px solid var(--border, #252f3e);
+  border-radius: 10px;
+}
+
+.engine-notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent, #7897ee);
+}
+
+.engine-notice strong {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.engine-notice p {
+  margin: 0;
+  color: var(--muted, #8290a5);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* =========================================================
+   CARDS
+========================================================= */
+
+.engine-card {
+  min-width: 0;
+  margin-bottom: 20px;
+  padding: 23px;
+  background: var(--card-bg, var(--panel, #111722));
+  border: 1px solid var(--border, #252f3e);
+  border-radius: 11px;
+}
+
+.engine-project-card {
+  margin-bottom: 20px;
+}
+
+/* =========================================================
+   SECTION HEADINGS
+========================================================= */
+
+.engine-section-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  margin-bottom: 23px;
+}
+
+.engine-section-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 39px;
+  height: 39px;
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.11));
+  border-radius: 9px;
+}
+
+.engine-section-heading h2 {
+  margin: 1px 0 5px;
+  color: var(--text, #e8edf5);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.engine-section-heading p {
+  margin: 0;
+  color: var(--muted, #8290a5);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* =========================================================
+   FORM FIELDS
+========================================================= */
+
+.engine-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 9px;
+}
+
+.engine-field label {
+  color: var(--muted, #8290a5);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.75px;
+}
+
+.engine-field input,
+.engine-field select {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 13px;
+  color: var(--text, #e8edf5);
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px solid var(--border, #303b4c);
+  border-radius: 7px;
+  outline: none;
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.engine-field input::placeholder {
+  color: var(--muted, #8290a5);
+  opacity: 0.75;
+}
+
+.engine-field input:focus,
+.engine-field select:focus {
+  border-color: var(--accent, #7897ee);
+  box-shadow: 0 0 0 3px var(--accent-soft, rgba(120, 151, 238, 0.12));
+}
+
+.engine-field select {
+  appearance: none;
+  padding-right: 38px;
+  cursor: pointer;
+}
+
+.engine-field select option {
+  color: var(--text, #e8edf5);
+  background: var(--panel, #111722);
+}
+
+.engine-select-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.engine-select-wrap > svg {
+  position: absolute;
+  top: 50%;
+  right: 13px;
+  color: var(--muted, #8290a5);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.engine-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+/* =========================================================
+   PROJECT SELECTOR
+========================================================= */
+
+.engine-project-card .engine-section-heading {
+  margin-bottom: 20px;
+}
+
+.engine-project-card .engine-field {
+  max-width: 600px;
+}
+
+/* =========================================================
+   ENGINE MODE SELECTION
+========================================================= */
+
+.engine-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+
+.engine-mode-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 165px;
+  padding: 19px;
+  color: var(--text, #e8edf5);
+  text-align: left;
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px solid var(--border, #252f3e);
+  border-radius: 9px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.engine-mode-option:hover {
+  border-color: var(--accent, #7897ee);
+}
+
+.engine-mode-option.selected {
+  background: var(--accent-soft, rgba(120, 151, 238, 0.07));
+  border-color: var(--accent, #7897ee);
+}
+
+.engine-radio {
+  position: absolute;
+  top: 19px;
+  right: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid var(--muted, #8290a5);
+  border-radius: 50%;
+}
+
+.engine-mode-option.selected .engine-radio {
+  border-color: var(--accent, #7897ee);
+}
+
+.engine-radio span {
+  width: 8px;
+  height: 8px;
+  background: var(--accent, #7897ee);
+  border-radius: 50%;
+}
+
+.engine-mode-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 39px;
+  height: 39px;
+  margin-bottom: 14px;
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.11));
+  border-radius: 9px;
+}
+
+.engine-mode-option > strong {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.engine-mode-option > small {
+  max-width: 290px;
+  color: var(--muted, #8290a5);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.engine-selected-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 12px;
+  color: var(--accent, #7897ee);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* =========================================================
+   SHARED ASSIGNMENT SUMMARY
+========================================================= */
+
+.engine-assignment-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 15px;
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px solid var(--border, #252f3e);
+  border-radius: 8px;
+}
+
+.engine-summary-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.11));
+  border-radius: 8px;
+}
+
+.engine-assignment-summary strong {
+  display: block;
+  margin: 1px 0 5px;
+  color: var(--text, #e8edf5);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.engine-assignment-summary p {
+  margin: 0;
+  color: var(--muted, #8290a5);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.engine-divider {
+  height: 1px;
+  margin: 22px 0;
+  background: var(--border, #252f3e);
+}
+
+/* =========================================================
+   PASSWORD / CREDENTIAL FIELDS
+========================================================= */
+
+.engine-password-wrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  height: 45px;
+  padding: 0 12px;
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px solid var(--border, #303b4c);
+  border-radius: 7px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.engine-password-wrap:focus-within {
+  border-color: var(--accent, #7897ee);
+  box-shadow: 0 0 0 3px var(--accent-soft, rgba(120, 151, 238, 0.12));
+}
+
+.engine-password-wrap > svg {
+  flex-shrink: 0;
+  color: var(--muted, #8290a5);
+}
+
+.engine-password-wrap input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  color: var(--text, #e8edf5);
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.engine-password-wrap input:focus {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+.engine-password-wrap button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--muted, #8290a5);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.engine-password-wrap button:hover {
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.1));
+}
+
+.engine-security-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0 0;
+  color: var(--muted, #8290a5);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.engine-security-hint svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent, #7897ee);
+}
+
+/* =========================================================
+   INDIVIDUAL AGENT ASSIGNMENTS
+========================================================= */
+
+.engine-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.engine-agent-item {
+  min-width: 0;
+  padding: 18px;
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px solid var(--border, #252f3e);
+  border-radius: 9px;
+}
+
+.engine-agent-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.engine-agent-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 39px;
+  height: 39px;
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.11));
+  border-radius: 9px;
+}
+
+.engine-agent-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+}
+
+.engine-agent-info strong {
+  overflow: hidden;
+  color: var(--text, #e8edf5);
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+
+.engine-agent-info span {
+  color: var(--muted, #8290a5);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.engine-agent-status {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.1));
+  border: 1px solid var(--border, #303b4c);
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.engine-agent-key {
+  margin-top: 17px;
+}
+
+/* =========================================================
+   LOADING / EMPTY / ERROR STATES
+========================================================= */
+
+.engine-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  min-height: 125px;
+  color: var(--muted, #8290a5);
+  font-size: 13px;
+}
+
+.engine-spin {
+  color: var(--accent, #7897ee);
+  animation: engine-spin 1s linear infinite;
+}
+
+@keyframes engine-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.engine-inline-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  color: var(--text, #e8edf5);
+  background: rgba(220, 160, 70, 0.08);
+  border: 1px solid rgba(220, 160, 70, 0.25);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.engine-inline-warning svg {
+  flex-shrink: 0;
+  color: #d9a34e;
+}
+
+.engine-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  padding: 30px 20px;
+  text-align: center;
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px dashed var(--border, #303b4c);
+  border-radius: 9px;
+}
+
+.engine-empty > svg {
+  margin-bottom: 13px;
+  color: var(--muted, #8290a5);
+}
+
+.engine-empty strong {
+  margin-bottom: 7px;
+  color: var(--text, #e8edf5);
+  font-size: 14px;
+}
+
+.engine-empty p {
+  max-width: 390px;
+  margin: 0 0 17px;
+  color: var(--muted, #8290a5);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* =========================================================
+   SECURITY INFORMATION
+========================================================= */
+
+.engine-security-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 20px;
+  padding: 19px;
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px solid var(--border, #252f3e);
+  border-radius: 10px;
+}
+
+.engine-security-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 39px;
+  height: 39px;
+  color: var(--accent, #7897ee);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.11));
+  border-radius: 9px;
+}
+
+.engine-security-card h3 {
+  margin: 1px 0 6px;
+  color: var(--text, #e8edf5);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.engine-security-card p {
+  margin: 0;
+  color: var(--muted, #8290a5);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+/* =========================================================
+   ACTION BUTTONS
+========================================================= */
+
+.engine-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 11px;
+  margin-top: 22px;
+}
+
+.engine-actions button,
+.engine-secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 17px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.engine-test-button,
+.engine-secondary-button {
+  color: var(--text, #e8edf5);
+  background: var(--surface, var(--panel2, #182131));
+  border: 1px solid var(--border, #303b4c);
+}
+
+.engine-test-button:hover,
+.engine-secondary-button:hover {
+  color: var(--accent, #7897ee);
+  border-color: var(--accent, #7897ee);
+}
+
+.engine-save-button {
+  color: #ffffff;
+  background: var(--accent, #7897ee);
+  border: 1px solid var(--accent, #7897ee);
+}
+
+.engine-save-button:hover {
+  filter: brightness(1.08);
+}
+
+/* =========================================================
+   ACTION NOTICE
+========================================================= */
+
+.engine-action-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 17px;
+  padding: 14px 15px;
+  color: var(--text, #e8edf5);
+  background: var(--accent-soft, rgba(120, 151, 238, 0.09));
+  border: 1px solid var(--border, #303b4c);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.engine-action-notice > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent, #7897ee);
+}
+
+.engine-action-notice span {
+  flex: 1;
+  min-width: 0;
+}
+
+.engine-action-notice button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 25px;
+  height: 25px;
+  margin: -4px -5px 0 0;
+  padding: 0;
+  color: var(--muted, #8290a5);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 20px;
+}
+
+.engine-action-notice button:hover {
+  color: var(--text, #e8edf5);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+/* =========================================================
+   LIGHT THEME
+   Uses the application's existing theme variables
+========================================================= */
+
+[data-theme="light"] .engine-field input,
+[data-theme="light"] .engine-field select,
+[data-theme="light"] .engine-password-wrap {
+  color: var(--text, #202b3c);
+}
+
+[data-theme="light"] .engine-field select option {
+  color: var(--text, #202b3c);
+  background: var(--panel, #ffffff);
+}
+
+[data-theme="light"] .engine-mode-option,
+[data-theme="light"] .engine-agent-item,
+[data-theme="light"] .engine-assignment-summary,
+[data-theme="light"] .engine-security-card,
+[data-theme="light"] .engine-empty {
+  background: var(--surface, #ffffff);
+}
+
+[data-theme="light"] .engine-mode-option.selected {
+  background: var(--accent-soft, rgba(84, 121, 220, 0.07));
+}
+
+[data-theme="light"] .engine-test-button,
+[data-theme="light"] .engine-secondary-button {
+  color: var(--text, #202b3c);
+  background: var(--surface, #ffffff);
+}
+
+/* =========================================================
+   RESPONSIVE LAYOUT
+========================================================= */
+
+@media (max-width: 900px) {
+  .engine-page {
+    padding: 25px 22px 35px;
+  }
+
+  .engine-card {
+    padding: 20px;
+  }
+
+  .engine-mode-grid {
+    gap: 12px;
+  }
+}
+
+@media (max-width: 650px) {
+  .engine-page {
+    padding: 20px 15px 30px;
+  }
+
+  .engine-heading {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .engine-heading h1 {
+    font-size: 23px;
+  }
+
+  .engine-heading p {
+    font-size: 13px;
+  }
+
+  .engine-heading-icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .engine-card {
+    padding: 17px;
+    margin-bottom: 15px;
+  }
+
+  .engine-section-heading {
+    gap: 10px;
+    margin-bottom: 19px;
+  }
+
+  .engine-section-heading h2 {
+    font-size: 15px;
+  }
+
+  .engine-form-grid,
+  .engine-mode-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .engine-mode-option {
+    min-height: 145px;
+  }
+
+  .engine-agent-item {
+    padding: 14px;
+  }
+
+  .engine-agent-top {
+    flex-wrap: wrap;
+  }
+
+  .engine-agent-status {
+    margin-left: 51px;
+  }
+
+  .engine-security-card {
+    padding: 15px;
+  }
+
+  .engine-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .engine-actions button {
+    width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .engine-page {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .engine-heading h1 {
+    font-size: 21px;
+  }
+
+  .engine-heading-icon {
+    width: 39px;
+    height: 39px;
+  }
+
+  .engine-notice {
+    padding: 14px;
+  }
+
+  .engine-card {
+    padding: 14px;
+  }
+
+  .engine-agent-top {
+    align-items: flex-start;
+  }
+
+  .engine-agent-info span {
+    font-size: 11px;
+  }
+}
