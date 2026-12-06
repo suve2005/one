@@ -38,7 +38,25 @@ export const API_ENDPOINTS = {
   skill: id =>
     `/api/skills/${encodeURIComponent(id)}`,
   skillDomains: "/api/skills/domains",
+    // AI ENGINE
+  engineProviders: "/api/engine/providers",
 
+  engineProviderModels: providerId =>
+    `/api/engine/providers/${encodeURIComponent(providerId)}/models`,
+
+  engineCredentials: "/api/engine/credentials",
+
+  engineCredential: id =>
+    `/api/engine/credentials/${encodeURIComponent(id)}`,
+
+  engineCredentialTest: id =>
+    `/api/engine/credentials/${encodeURIComponent(id)}/test`,
+
+  projectEngineProfiles: id =>
+    `/api/projects/${encodeURIComponent(id)}/engine/profiles`,
+
+  projectEngineProfile: (projectId, profileId) =>
+    `/api/projects/${encodeURIComponent(projectId)}/engine/profiles/${encodeURIComponent(profileId)}`,
   // Project configuration
   projectConfiguration: id =>
     `/api/projects/${encodeURIComponent(id)}/configuration`,
@@ -211,7 +229,48 @@ export const api = {
       method: "DELETE"
     }),
 
+      // ----------------------------------------------------
+  // AI ENGINE CONFIGURATION
+  // ----------------------------------------------------
 
+  engineProviders: () =>
+    request(API_ENDPOINTS.engineProviders),
+
+  engineProviderModels: providerId =>
+    request(API_ENDPOINTS.engineProviderModels(providerId)),
+
+  engineCredentials: () =>
+    request(API_ENDPOINTS.engineCredentials),
+
+  createEngineCredential: payload =>
+    request(API_ENDPOINTS.engineCredentials, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  deleteEngineCredential: id =>
+    request(API_ENDPOINTS.engineCredential(id), {
+      method: "DELETE"
+    }),
+
+  testEngineCredential: id =>
+    request(API_ENDPOINTS.engineCredentialTest(id), {
+      method: "POST"
+    }),
+
+  projectEngineProfiles: projectId =>
+    request(API_ENDPOINTS.projectEngineProfiles(projectId)),
+
+  createProjectEngineProfile: (projectId, payload) =>
+    request(API_ENDPOINTS.projectEngineProfiles(projectId), {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  deleteProjectEngineProfile: (projectId, profileId) =>
+    request(API_ENDPOINTS.projectEngineProfile(projectId, profileId), {
+      method: "DELETE"
+    }),
   // ----------------------------------------------------
   // AGENT LIBRARY
   // ----------------------------------------------------

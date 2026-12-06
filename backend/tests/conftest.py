@@ -706,5 +706,3 @@ class ProjectSkillSelection(Base):
         nullable=False,
         server_default=func.now(),
     )
-
-

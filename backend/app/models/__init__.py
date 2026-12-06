@@ -22,4 +22,14 @@ __all__ = [
     "ProjectConfiguration",
     "ProjectAgentSelection",
     "ProjectSkillSelection",
+    "ProviderCredential",
+    "EngineProfile",
+    "ProjectEngineConfig",
+    "AgentEngineAssignment",
 ]
+from app.models.engine import (
+    ProviderCredential,
+    EngineProfile,
+    ProjectEngineConfig,
+    AgentEngineAssignment,
+)
