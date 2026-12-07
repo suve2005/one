@@ -36,9 +36,9 @@ __all__ = [
 ]
 
 # The Vash ledger is PostgreSQL-only: it relies on a dedicated schema, JSONB,
-# and PostgreSQL check expressions.  Registering those tables against the
-# SQLite in-memory metadata used by the legacy unit suite would break that
-# suite's ``create_all`` calls, so registration is limited to PostgreSQL.
+# UUID-backed references and PostgreSQL check/index expressions. Register its
+# models only when the active application engine is PostgreSQL so the legacy
+# SQLite unit suite can continue importing the normal application models.
 if _database_session.engine.url.get_backend_name() == "postgresql":
     from app.models.vash import (
         Action,
@@ -54,6 +54,16 @@ if _database_session.engine.url.get_backend_name() == "postgresql":
         WorkItemLease,
         WorkRequest,
     )
+    from app.models.vash_foundation import (
+        EventStreamCounter,
+        LedgerEvent,
+        ModelResourcePool,
+        ModelTierAssessment,
+        ProducerEventPermission,
+        ProducerRegistry,
+        ResourcePool,
+        ResourceReservation,
+    )
 
     __all__ += [
         "WorkRequest",
@@ -68,4 +78,12 @@ if _database_session.engine.url.get_backend_name() == "postgresql":
         "WorkItemLease",
         "Action",
         "ActionAttempt",
+        "ProducerRegistry",
+        "ProducerEventPermission",
+        "ResourcePool",
+        "ModelResourcePool",
+        "ResourceReservation",
+        "EventStreamCounter",
+        "LedgerEvent",
+        "ModelTierAssessment",
     ]

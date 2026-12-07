@@ -510,6 +510,10 @@ class AgentDefinition(Base):
             "profile_scope_id",
             "enabled",
         ),
+        Index(
+            "ix_vash_agent_definitions_source_agent",
+            "source_agent_id",
+        ),
         {"schema": SCHEMA},
     )
 
@@ -523,6 +527,11 @@ class AgentDefinition(Base):
     definition_version = Column(Text, nullable=False)
     display_name = Column(Text, nullable=False)
     description = Column(Text, nullable=True)
+    source_agent_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("public.agents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     eligible_model_rules = Column(
         JSONB,
         nullable=False,
@@ -577,6 +586,10 @@ class ModelConfiguration(Base):
             "model_key",
             "model_version",
         ),
+        Index(
+            "ix_vash_model_configurations_source_profile",
+            "source_engine_profile_id",
+        ),
         {"schema": SCHEMA},
     )
 
@@ -596,6 +609,11 @@ class ModelConfiguration(Base):
     adapter_version = Column(Text, nullable=True)
     quantization = Column(Text, nullable=True)
     configuration_fingerprint = Column(Text, nullable=False)
+    source_engine_profile_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("public.engine_profiles.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     configuration = Column(
         JSONB,
         nullable=False,
