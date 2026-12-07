@@ -13,9 +13,11 @@ from app.api import (
     catalog,
     selections,
     validation,
+    request,
     settings as settings_router,
     project_integration,
     engine,
+    invocation,
 )
 from app.core.config import settings
 
@@ -62,6 +64,8 @@ app.include_router(
     prefix="/api",
     tags=["AI Engine"],
 )
+app.include_router(request.router, prefix="/api", tags=["request"])
+app.include_router(invocation.router, prefix="/api", tags=["model-invocation"])
 
 
 @app.get("/health")

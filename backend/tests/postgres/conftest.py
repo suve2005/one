@@ -22,7 +22,7 @@ from app.services.auth_service import AuthService
 
 
 TEST_DATABASE_NAME = "ai_engineering_workspace_api_test"
-EXPECTED_ALEMBIC_REVISION = "0008_vash_core"
+EXPECTED_ALEMBIC_REVISION = "0009_vash_foundation"
 TEST_SESSION_SECRET = "wp8-postgres-integration-test-secret-minimum-32-chars"
 
 TestSessionLocal = sessionmaker(
@@ -221,3 +221,45 @@ def project_factory(pg_session, tmp_path):
 @pytest.fixture
 def test_project(test_user, project_factory, tmp_path):
     return project_factory(test_user, tmp_path / "test-project")
+
+
+@pytest.fixture
+def other_user(user_factory):
+    """Create a second user for testing cross-user access."""
+    return user_factory(display_name="Other User", email="other@example.com")
+
+
+@pytest.fixture
+def other_user_headers(other_user, pg_session, session_secret):
+    """Create authorization headers for a different user."""
+    from app.services.auth_service import AuthService
+
+    from app.core import config as app_config
+    original_secret = app_config.settings.session_secret_key
+    app_config.settings.session_secret_key = session_secret
+
+    token = AuthService(pg_session).create_token(user_id=str(other_user.id)).access_token
+    app_config.settings.session_secret_key = original_secret
+
+    return {"Cookie": f"access_token={token}"}
+
+
+@pytest.fixture
+def auth_headers(test_user, pg_session, session_secret):
+    """Create authorization headers with access token for test_user."""
+    from app.services.auth_service import AuthService
+
+    from app.core import config as app_config
+    original_secret = app_config.settings.session_secret_key
+    app_config.settings.session_secret_key = session_secret
+
+    token = AuthService(pg_session).create_token(user_id=str(test_user.id)).access_token
+    app_config.settings.session_secret_key = original_secret
+
+    return {"Cookie": f"access_token={token}"}
+
+
+@pytest.fixture
+def client(api_client, auth_headers):
+    """Create a TestClient with authentication headers."""
+    return api_client

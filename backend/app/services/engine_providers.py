@@ -19,6 +19,7 @@ _PROVIDER_CATALOG = {
         "id": "google-gemini", "name": "Google Gemini",
         "description": "Gemini models from Google AI.",
         "requires_api_key": True, "supports_base_url": False,
+        "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
         "models": ["Gemini 2.5 Pro", "Gemini 2.5 Flash", "Gemini 2.5 Flash-Lite", "Gemini 2.0 Flash"],
     },
     "xai": {
