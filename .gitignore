@@ -59,8 +59,13 @@ Thumbs.db
 /templates
 /scripts
 
+opencode.jsonc
+/.opencode
+AGENTS.md
+
 # Local uv configuration
 uv.toml
+pyproject.toml
 
 node_modules/
 
