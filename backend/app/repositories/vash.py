@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.models.project import Project
 from app.models.vash import (
     Action,
     ActionAttempt,
@@ -57,6 +58,9 @@ class VashRepository:
         return record
 
     # Work structure
+    def get_project(self, project_id: UUID) -> Project | None:
+        return self.db.get(Project, project_id)
+
     def add_work_request(self, record: WorkRequest) -> WorkRequest:
         return self._add(record)
 
@@ -112,6 +116,9 @@ class VashRepository:
 
     def add_execution_cycle(self, record: ExecutionCycle) -> ExecutionCycle:
         return self._add(record)
+
+    def get_execution_cycle(self, cycle_id: UUID) -> ExecutionCycle | None:
+        return self.db.get(ExecutionCycle, cycle_id)
 
     def list_execution_cycles(self, request_id: UUID) -> list[ExecutionCycle]:
         return (
@@ -180,6 +187,9 @@ class VashRepository:
     def add_model_segment(self, record: ModelSegment) -> ModelSegment:
         return self._add(record)
 
+    def get_model_segment(self, model_segment_id: UUID) -> ModelSegment | None:
+        return self.db.get(ModelSegment, model_segment_id)
+
     def list_model_segments(self, agent_run_id: UUID) -> list[ModelSegment]:
         return (
             self.db.query(ModelSegment)
@@ -191,12 +201,23 @@ class VashRepository:
     def add_action(self, record: Action) -> Action:
         return self._add(record)
 
+    def get_action(self, action_id: UUID) -> Action | None:
+        return self.db.get(Action, action_id)
+
     def add_action_attempt(self, record: ActionAttempt) -> ActionAttempt:
         return self._add(record)
+
+    def get_action_attempt(
+        self, action_attempt_id: UUID
+    ) -> ActionAttempt | None:
+        return self.db.get(ActionAttempt, action_attempt_id)
 
     # Resource and producer records. No forecasting or trust assignment here.
     def add_resource_pool(self, record: ResourcePool) -> ResourcePool:
         return self._add(record)
+
+    def get_resource_pool(self, resource_pool_id: UUID) -> ResourcePool | None:
+        return self.db.get(ResourcePool, resource_pool_id)
 
     def list_resource_pools(self, profile_scope_id: str) -> list[ResourcePool]:
         return (

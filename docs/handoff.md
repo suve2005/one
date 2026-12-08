@@ -138,3 +138,52 @@ One known integration issue: `backend/tests/postgres/conftest.py` still expects 
 The next major Ledger stage is Stage 2: Recorder and durable event contract.
 
 Before implementing it, we need to agree on the shared event catalogue, event fields, producer requirements and submission contract between Orchestrator and Ledger.
+
+
+## 6. Stage 2 — Recorder implementation progress
+
+### S2.1 — Event Contract and Producer Validation
+
+**Status: Implemented; independent review pending.**
+
+Added the initial event contract and Recorder validation foundation.
+
+New files:
+- `backend/app/schemas/vash_events.py`
+- `backend/app/services/vash_recorder.py`
+- `backend/tests/test_vash_event_contract.py`
+- `backend/tests/test_vash_recorder_validation.py`
+
+Modified:
+- `backend/app/repositories/vash.py`
+
+Reported capabilities:
+
+- Versioned event submission contract.
+- Strict validation of event structure, event types, timestamps and payloads.
+- Rejection of caller-supplied Recorder-controlled fields.
+- Separation of authenticated producer identity from original information source.
+- Producer resolution through `producer_registry`.
+- Producer permission enforcement through `producer_event_permissions`.
+- Dot-delimited event permission prefix matching.
+- Trust class, assurance grade and fencing requirements resolved from registered permissions.
+- Project stream resolution using `project:<project_uuid>`.
+- Validation of project and related Vash record references.
+
+Reported tests:
+- Focused S2.1 tests: 70 passed, 2 warnings.
+- Broader SQLite suite: 332 passed, 1 skipped, 55 errors.
+
+The broader-suite errors were reported in existing test areas involving PostgreSQL-specific model registration and SQLite fixtures. Their causes remain subject to independent verification.
+
+No migrations, public ingestion endpoints, event persistence, sequence allocation, hashing, idempotency implementation, notifications or Orchestrator changes were reported.
+
+### Outstanding issue
+
+Project-to-profile-scope consistency remains unresolved. The implementation uses the resolved producer registry's `profile_scope_id` rather than inventing a default. This must be reconciled with the intended project/profile ownership model before it becomes a persisted event invariant.
+
+### Next work
+
+Continue with Stage 2 hashing and deterministic event representation, followed by transactional Recorder persistence, sequencing and idempotency.
+
+Do not begin Stage 3 Action/Attempt lifecycle implementation until Stage 2 is completed and verified.
