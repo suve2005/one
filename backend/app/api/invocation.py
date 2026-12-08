@@ -5,20 +5,18 @@ Endpoints for triggering model invocation on existing work requests.
 
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, status
 
 from app.api.auth import get_current_user
-from app.database.session import get_db
 from app.models.project import User
+from app.schemas.invocation import InvocationInput, InvocationOut
 from app.services.invocation_service import (
     ModelInvocationService,
     get_model_invocation_service,
 )
-from app.schemas.invocation import InvocationInput, InvocationOut
 
 
-router = APIRouter(prefix="/api", tags=["model-invocation"])
+router = APIRouter(prefix="/request", tags=["model-invocation"])
 
 
 @router.post(
@@ -27,13 +25,12 @@ router = APIRouter(prefix="/api", tags=["model-invocation"])
     status_code=status.HTTP_200_OK,
     summary="Invoke model for a work request",
 )
-async def invoke_model(
+def invoke_model(
     request_id: UUID,
     invocation_input: InvocationInput,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
     service: ModelInvocationService = Depends(get_model_invocation_service),
-) -> InvocationOut:  # type: ignore
+) -> InvocationOut:
     """Invoke the configured AI model for an existing work request.
 
     Retrieves the work request, validates user ownership, resolves the
@@ -48,7 +45,6 @@ async def invoke_model(
         request_id: The UUID of the work request to invoke the model for.
         invocation_input: The model configuration to use for invocation.
         current_user: The authenticated user making the invocation.
-        db: Database session.
         service: The model invocation service.
 
     Returns:

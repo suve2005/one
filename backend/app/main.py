@@ -18,6 +18,7 @@ from app.api import (
     project_integration,
     engine,
     invocation,
+    understanding,
 )
 from app.core.config import settings
 
@@ -66,6 +67,11 @@ app.include_router(
 )
 app.include_router(request.router, prefix="/api", tags=["request"])
 app.include_router(invocation.router, prefix="/api", tags=["model-invocation"])
+app.include_router(
+    understanding.router,
+    prefix="/api",
+    tags=["request-understanding"],
+)
 
 
 @app.get("/health")

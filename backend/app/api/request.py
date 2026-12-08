@@ -161,8 +161,3 @@ async def list_requests(
         )
 
     return service.list_requests(project_id)
-
-
-def get_request_handler_service(db: Session = Depends(get_db)) -> RequestHandlerService:
-    """Dependency provider for RequestHandlerService."""
-    return RequestHandlerService(db)

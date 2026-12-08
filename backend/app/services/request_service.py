@@ -10,9 +10,10 @@ validates and persists the work request.
 
 from uuid import UUID
 
-from fastapi import HTTPException, status
+from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.database.session import get_db
 from app.models.vash import WorkRequest
 from app.repositories.vash import VashRepository
 from app.schemas.request import RequestIn, RequestOut
@@ -139,16 +140,8 @@ class RequestHandlerService:
         ]
 
 
-def get_request_handler_service(db: Session = None) -> RequestHandlerService:
-    """Dependency provider for RequestHandlerService.
-
-    Args:
-        db: Database session (injected by FastAPI dependency).
-
-    Returns:
-        RequestHandlerService instance.
-    """
-    if db is None:
-        from app.database.session import get_db
-        db = get_db()
+def get_request_handler_service(
+    db: Session = Depends(get_db),
+) -> RequestHandlerService:
+    """Dependency provider for RequestHandlerService."""
     return RequestHandlerService(db)

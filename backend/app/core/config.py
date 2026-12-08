@@ -34,6 +34,21 @@ PROJECTS_DIR = Path(os.getenv("PROJECTS_DIR", str(BACKEND_DIR / "projects")))
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "")
 
+
+def get_gemini_api_key() -> str | None:
+    """Read GEMINI_API_KEY from the process environment (loaded from root .env).
+
+    Returns the trimmed key if present and non-blank, otherwise None.
+    Reads os.environ dynamically without caching the secret in module globals
+    or Settings.__dict__.
+    """
+    raw = os.getenv("GEMINI_API_KEY")
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    return cleaned or None
+
+
 class Settings:
     def __init__(self) -> None:
         self.host = HOST
@@ -51,6 +66,10 @@ class Settings:
         self.projects_dir = PROJECTS_DIR
         self.frontend_url = FRONTEND_URL
         self.session_secret_key = SESSION_SECRET_KEY
+
+    @property
+    def gemini_api_key(self) -> str | None:
+        return get_gemini_api_key()
 
 
 settings = Settings()
