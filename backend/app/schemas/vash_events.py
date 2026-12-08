@@ -12,7 +12,6 @@ class, assurance grade and received timestamp are assigned by backend code.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from datetime import datetime
@@ -20,6 +19,8 @@ from typing import Any, Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.services.vash_event_hashing import CanonicalizationError, canonicalize_json
 
 # Version of the submission contract itself.  ``schema_version`` on an event
 # selects the event-type payload contract and is validated against the set of
@@ -165,7 +166,8 @@ class EventSubmission(BaseModel):
         default_factory=dict,
         description=(
             "Structured JSON object carried by the event. Limited to "
-            f"{MAX_EVENT_PAYLOAD_BYTES} UTF-8 bytes and JSON-compatible values."
+            f"{MAX_EVENT_PAYLOAD_BYTES} canonical UTF-8 bytes and values "
+            "supported by the Ledger canonical JSON representation."
         ),
     )
 
@@ -206,27 +208,27 @@ class EventSubmission(BaseModel):
             raise ValueError("idempotency_key may not be blank")
         return value
 
-    @field_validator("payload")
+    @field_validator("payload", mode="before")
     @classmethod
-    def _validate_payload_is_bounded_json(
-        cls, value: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _validate_payload_is_canonical_json(cls, value: Any) -> Any:
+        # Validate the raw value before Pydantic's ``dict[str, Any]`` coercion
+        # can convert a list of pairs, non-string keys or other ambiguous input
+        # into a different representation.
+        if not isinstance(value, Mapping):
+            raise ValueError("payload must be a JSON object")
+
         try:
-            encoded = json.dumps(
-                value,
-                ensure_ascii=False,
-                allow_nan=False,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        except (TypeError, ValueError) as exc:
+            encoded = canonicalize_json(value)
+        except CanonicalizationError as exc:
             raise ValueError(
-                "payload must contain only JSON-compatible values"
+                "payload must contain only JSON-compatible values that can "
+                f"be canonically serialized: {exc}"
             ) from exc
 
         if len(encoded) > MAX_EVENT_PAYLOAD_BYTES:
             raise ValueError(
                 "payload exceeds the maximum size of "
-                f"{MAX_EVENT_PAYLOAD_BYTES} UTF-8 bytes"
+                f"{MAX_EVENT_PAYLOAD_BYTES} canonical UTF-8 bytes"
             )
         return value
 
