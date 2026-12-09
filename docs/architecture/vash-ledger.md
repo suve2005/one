@@ -235,7 +235,8 @@ Behavior:
 
 - Same identity and equivalent content: return the existing event without allocating another sequence.
 - Same identity and different content: raise `RecorderIdempotencyConflictError` (`idempotency_conflict`).
-- Concurrent duplicate: the database unique constraint resolves the race. The failed transaction is rolled back, the existing event is read again, and it is returned or reported as a conflict. If no matching idempotency row exists, the original integrity error is re-raised.
+- Concurrent duplicate: a violation of `uq_vash_ledger_events_idempotency` is the only integrity failure that triggers duplicate recovery. The failed transaction is rolled back, the existing event is read again, and it is returned or reported as a conflict. If no matching idempotency row exists, the original integrity error is re-raised.
+- Other integrity failures, including the stream-sequence unique constraint, are rolled back and re-raised as the original error; they are never treated as an idempotent retry. The classifier checks PostgreSQL SQLSTATE `23505` together with the reported constraint name.
 
 ### 4.4 S2.4 — Append-only protection, notifications, and replay
 
@@ -305,10 +306,10 @@ The inspected migration head is `0012_vash_event_hardening`. Always verify the l
 | Concern | Main implementation (current line anchors) | Focused tests |
 |---|---|---|
 | Event input schema | `backend/app/schemas/vash_events.py` — `EventSubmission` (L101), `EventOriginalSource` (L77) | `backend/tests/test_vash_event_contract.py` |
-| Producer validation | `backend/app/services/vash_recorder.py` — `ProducerContext` (L124), `validate()` (L268), producer/instance/permission resolution (L522–626) | `backend/tests/test_vash_recorder_validation.py` |
+| Producer validation | `backend/app/services/vash_recorder.py` — `ProducerContext` (L130), `validate()` (L301), producer/instance/permission resolution (L559–662) | `backend/tests/test_vash_recorder_validation.py` |
 | Canonical JSON and event hash | `backend/app/services/vash_event_hashing.py` — `CanonicalLedgerEvent` (L161), `canonicalize_json()` (L223), `canonical_event_document()` (L233), `compute_event_hash()` (L322), `verify_event_hash()` (L351) | `backend/tests/test_vash_event_hashing.py` |
 | Strict raw payload validation | `EventSubmission._validate_payload_is_canonical_json()` in `backend/app/schemas/vash_events.py` (L213) | `backend/tests/test_vash_payload_validation.py` |
-| Event persistence and idempotency | `RecorderValidationService.append_event()` (L315), `_content_matches()` (L457), `_canonical_event()` (L484) in `backend/app/services/vash_recorder.py` | `backend/tests/postgres/test_vash_recorder_persistence.py` |
+| Event persistence and idempotency | `RecorderValidationService.append_event()` (L348), `_is_idempotency_unique_violation()` (L262), `_content_matches()` (L494), `_canonical_event()` (L521) in `backend/app/services/vash_recorder.py` | `backend/tests/postgres/test_vash_recorder_persistence.py` |
 | Ledger repository operations | `backend/app/repositories/vash.py` — idempotency lookup (L296), insert (L316), forward query (L319), counter read/create/lock/advance (L343–397) | PostgreSQL Recorder/event-stream tests |
 | Event and producer models | `backend/app/models/vash_foundation.py` — producer models (L32–157), stream counter (L297), ledger event (L314) | `backend/tests/postgres/test_vash_foundation_schema.py` |
 | Core work/execution models | `backend/app/models/vash.py` — `Action` (L1004), `ActionAttempt` (L1120), plus work/run models | `backend/tests/postgres/test_vash_schema.py` |
@@ -346,10 +347,10 @@ $env:DB_NAME = 'ai_engineering_workspace_api_test'
   -q --tb=short
 ```
 
-Reported Stage 2 completion results on the implementation branch:
+Stage 2 completion and close-out results on the implementation branch:
 
 - Unit/contract suite: **207 passed**.
-- Combined focused PostgreSQL suite: **51 passed**.
+- Combined focused PostgreSQL suite: **52 passed** (51 Stage 2 tests plus the close-out idempotency-classification regression).
 - S2.4 migration downgrade/upgrade round-trip succeeded on `ai_engineering_workspace_api_test`; the event-stream and persistence subset then reported **21 passed**.
 
 These are recorded test reports, not a claim that this documentation update reran the tests. The broader repository suites had unrelated pre-existing failures and are not the Stage 2 acceptance gate.

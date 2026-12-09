@@ -57,6 +57,12 @@ _EVENT_TYPE_PREFIX_PATTERN = re.compile(
     r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$"
 )
 
+# PostgreSQL raises SQLSTATE 23505 for unique violations.  The constraint name
+# distinguishes the idempotency index from the stream-sequence unique
+# constraint and every other integrity constraint on the event table.
+_UNIQUE_VIOLATION_SQLSTATE = "23505"
+_IDEMPOTENCY_UNIQUE_INDEX = "uq_vash_ledger_events_idempotency"
+
 # Producer-submitted fields that define equivalent content for a retry using
 # the same idempotency identity.  Server-assigned values (stream sequence,
 # predecessor hash, event hash, event id, received_at and the trusted
@@ -253,6 +259,33 @@ def event_type_prefix_matches(prefix: str, event_type: str) -> bool:
     return event_type == normalized or event_type.startswith(normalized + ".")
 
 
+def _is_idempotency_unique_violation(exc: IntegrityError) -> bool:
+    """Return whether ``exc`` is the ledger-event idempotency duplicate.
+
+    Duplicate recovery is only safe for the partial unique index that defines
+    the idempotency identity.  Other integrity failures, including the
+    stream-sequence unique constraint, must not be reclassified as a
+    successful retry.  The check uses the PostgreSQL SQLSTATE and the
+    constraint/index name reported by the driver; if that information is not
+    available, the error is treated as unrelated.
+    """
+
+    orig = getattr(exc, "orig", None)
+    if orig is None:
+        return False
+
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(
+        orig, "pgcode", None
+    )
+    if sqlstate != _UNIQUE_VIOLATION_SQLSTATE:
+        return False
+
+    diag = getattr(orig, "diag", None)
+    if diag is None:
+        return False
+    return getattr(diag, "constraint_name", None) == _IDEMPOTENCY_UNIQUE_INDEX
+
+
 class RecorderValidationService:
     """Validates event submissions for the trusted Recorder boundary."""
 
@@ -415,12 +448,16 @@ class RecorderValidationService:
             db.commit()
             db.refresh(record)
             return record
-        except IntegrityError:
+        except IntegrityError as exc:
             # The idempotency unique index is the concurrency authority.  A
             # concurrent duplicate may commit after our pre-check; rolling
             # back here also discards the sequence we tentatively allocated.
+            # Only that specific violation may be recovered as a duplicate.
             db.rollback()
-            if idempotency_key is not None:
+            if (
+                idempotency_key is not None
+                and _is_idempotency_unique_violation(exc)
+            ):
                 existing = self._find_idempotent_event(event)
                 if existing is not None:
                     self._require_equivalent(existing, event)

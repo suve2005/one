@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.models.vash_foundation import (
@@ -651,6 +652,78 @@ def test_database_uniqueness_recovers_a_missed_duplicate(
     assert (
         repository.get_stream_counter(stream_id).last_committed_sequence == 1
     )
+
+
+def test_unrelated_integrity_violation_is_not_recovered_as_duplicate(
+    pg_session, user_factory, project_factory, monkeypatch
+):
+    project = project_factory(user_factory())
+    producer, instance = _setup_scope(pg_session)
+    repository = VashRepository(pg_session)
+    service = RecorderValidationService(repository)
+    stream_id = f"project:{project.id}"
+    submission = _submission(
+        project.id,
+        idempotency_key="unrelated-integrity-key",
+        occurred_at=datetime(2026, 4, 5, 6, 7, 8, 901000, tzinfo=timezone.utc),
+    )
+
+    first = service.append_event(
+        _validate(service, project.id, producer, instance, submission)
+    )
+    first_hash = first.event_hash
+
+    original_lookup = repository.find_event_by_idempotency
+    calls = {"count": 0}
+
+    def miss_first_lookup(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None
+        return original_lookup(*args, **kwargs)
+
+    monkeypatch.setattr(
+        repository, "find_event_by_idempotency", miss_first_lookup
+    )
+
+    def add_conflicting_event(record):
+        # Force the stream-sequence unique constraint.  This is a genuine
+        # integrity failure, not an idempotency duplicate.
+        pg_session.add(
+            LedgerEvent(
+                stream_id=stream_id,
+                stream_seq=first.stream_seq,
+                producer_instance_key=first.producer_instance_key,
+                producer_id=first.producer_id,
+                event_type=first.event_type,
+                schema_version=first.schema_version,
+                source=first.source,
+                trust_class=first.trust_class,
+                assurance_grade=first.assurance_grade,
+                requires_fencing=first.requires_fencing,
+                event_hash=first_hash,
+                occurred_at=first.occurred_at,
+                payload=first.payload,
+            )
+        )
+        pg_session.flush()
+
+    monkeypatch.setattr(repository, "add_event", add_conflicting_event)
+
+    with pytest.raises(IntegrityError) as exc_info:
+        service.append_event(
+            _validate(service, project.id, producer, instance, submission)
+        )
+
+    # The unrelated violation must be re-raised, not recovered.  The recovery
+    # lookup is deliberately made available (it would return the matching
+    # existing event), but it must never be reached.
+    assert "uq_vash_ledger_events_stream_seq" in str(exc_info.value)
+    assert calls["count"] == 1
+    assert len(_stream_events(pg_session, stream_id)) == 1
+    counter = repository.get_stream_counter(stream_id)
+    assert counter.last_committed_sequence == 1
+    assert counter.last_event_hash == first_hash
 
 
 def test_failed_persistence_rolls_back_and_chain_continues(

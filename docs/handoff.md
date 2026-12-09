@@ -57,6 +57,7 @@ The core models are in:
 - `RecorderValidationService.append_event()` persists a validated event and advances its stream counter in one transaction.
 - A per-stream counter row is created with `ON CONFLICT DO NOTHING`, then locked with `SELECT ... FOR UPDATE` for sequence/hash allocation.
 - The existing partial unique index is the idempotency concurrency authority. Equivalent retries return the existing event; different content under the same identity raises `idempotency_conflict`.
+- Only a violation of `uq_vash_ledger_events_idempotency` triggers duplicate recovery. Unrelated integrity failures, including the stream-sequence constraint, are rolled back and re-raised.
 - Failures roll back the event and counter change together.
 
 ### S2.4 — Append-only protection, notification, and replay
@@ -82,10 +83,10 @@ The inspected branch head is `0012_vash_event_hardening`. Check the local `alemb
 
 ## 6. Verification record
 
-Reported focused Stage 2 results after S2.4:
+Focused Stage 2 results after S2.4 and the close-out error-classification review:
 
 - Unit/contract tests: **207 passed**.
-- Combined relevant PostgreSQL tests: **51 passed**.
+- Combined relevant PostgreSQL tests: **52 passed** (51 Stage 2 tests plus the close-out regression).
 - S2.4 migration downgrade/upgrade round-trip succeeded on the isolated test database; the event-stream and persistence subset then reported **21 passed**.
 
 The focused tests are the Stage 2 verification gate. The broader repository suites have unrelated pre-existing failures; do not expand this Ledger task into fixing unrelated Orchestrator or application test failures.
