@@ -2,8 +2,9 @@
 
 These methods do not commit transactions and do not make workflow, scheduling,
 allocation, retry, trust, or verification decisions. The caller owns the
-transaction boundary. Recorder ingestion is intentionally not exposed here;
-Stage 2 will add that through the authenticated Recorder service.
+transaction boundary. Event writes are exposed only through the narrow
+primitives the trusted Recorder service needs; they do not assign sequences or
+hashes themselves.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from typing import TypeVar
 from uuid import UUID
 
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.orm import Session
 
 from app.models.project import Project
@@ -286,10 +288,85 @@ class VashRepository:
     ) -> ModelTierAssessment:
         return self._add(record)
 
-    # The event table is queryable at this stage. Writes are intentionally not
-    # exposed; Stage 2 must route all event writes through the Recorder.
+    # Event writes. All callers must be the trusted Recorder; the repository
+    # does not allocate sequences, compute hashes or decide idempotency.
     def get_event(self, event_id: UUID) -> LedgerEvent | None:
         return self.db.get(LedgerEvent, event_id)
 
+    def find_event_by_idempotency(
+        self,
+        stream_id: str,
+        producer_id: UUID,
+        producer_instance_key: str,
+        idempotency_key: str,
+    ) -> LedgerEvent | None:
+        """Resolve an event by the database idempotency uniqueness scope."""
+
+        return (
+            self.db.query(LedgerEvent)
+            .filter(
+                LedgerEvent.stream_id == stream_id,
+                LedgerEvent.producer_id == producer_id,
+                LedgerEvent.producer_instance_key == producer_instance_key,
+                LedgerEvent.idempotency_key == idempotency_key,
+            )
+            .one_or_none()
+        )
+
+    def add_event(self, record: LedgerEvent) -> LedgerEvent:
+        return self._add(record)
+
     def get_stream_counter(self, stream_id: str) -> EventStreamCounter | None:
         return self.db.get(EventStreamCounter, stream_id)
+
+    def ensure_stream_counter(self, stream_id: str) -> None:
+        """Create the stream counter at sequence zero if it does not exist.
+
+        ``ON CONFLICT DO NOTHING`` makes first counter creation safe when
+        multiple appends race on a new stream.  The caller still needs the
+        row lock from :meth:`lock_stream_counter` before allocating a sequence.
+        """
+
+        statement = (
+            postgresql_insert(EventStreamCounter)
+            .values(
+                stream_id=stream_id,
+                last_committed_sequence=0,
+                last_event_hash=None,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[EventStreamCounter.stream_id]
+            )
+        )
+        self.db.execute(statement)
+
+    def lock_stream_counter(
+        self, stream_id: str
+    ) -> EventStreamCounter | None:
+        """Return the stream counter while holding its row lock.
+
+        The ``FOR UPDATE`` lock serialises sequence allocation within one
+        stream and, because PostgreSQL waits on the lock instead of failing,
+        makes a concurrent allocator read the latest committed sequence and
+        hash after the previous append commits.  Different streams use
+        different rows and therefore do not block one another.
+        """
+
+        return (
+            self.db.query(EventStreamCounter)
+            .filter(EventStreamCounter.stream_id == stream_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+
+    def advance_stream_counter(
+        self,
+        counter: EventStreamCounter,
+        committed_sequence: int,
+        event_hash: bytes,
+    ) -> EventStreamCounter:
+        counter.last_committed_sequence = committed_sequence
+        counter.last_event_hash = event_hash
+        self.db.flush()
+        return counter
