@@ -1,189 +1,117 @@
-Hey, here's a handoff of the work currently on our shared `ledger` branch since the merge.
+# Vash — Current Engineering Handoff
 
-**Branch:** `ledger`  
-**Latest commit:** `66cd7db` — `01: add ledger tables total: 20`
+**Working branch:** `ledger`  
+**Last updated:** 2026-12-09  
+**Scope:** Current Vash/Ledger implementation status and next stage.
 
-This covers the implementation changes, excluding documentation.
+This is the current handoff snapshot, not a chronological log of every implementation session. The detailed contracts and file map live in [`architecture/vash-ledger.md`](architecture/vash-ledger.md). The active sequence is in [`roadmap.md`](roadmap.md).
 
-## 1. Existing application and database integration
+## 1. Project boundary
 
-The branch now includes several changes to integrate the new functionality with the existing application:
+Vash extends the existing AI Engineering Workspace application. It does not create a second application identity system or replace the Orchestrator.
 
-- Added the `is_active` field to the existing user model through a database migration.
-- Added project-selection timestamp support.
-- Consolidated the existing Alembic migration heads through a merge migration.
-- Updated authentication, security, dependencies and application initialization.
-- Updated existing agent, discovery, skill and project-integration services to accommodate the changes.
+- O remains the workflow decision-maker and owns allocation, scheduling, worker roles, and model assignments.
+- Ledger records validated events and provides durable history/evidence for later consumers.
+- Existing application projects, agents, engine profiles, and credentials remain the source catalogue identities. Vash uses optional references and keeps its own execution-time snapshots.
+- User-owned Ledger work and the other contributor's Orchestrator work must remain separated. Do not edit the two contributor-owned root handoff documents: `LEDGER_COMPATIBILITY_REPORT.md` and `ORCHESTRATOR_HANDOFF_SUMMARY.md`.
 
-Existing users, projects, agents and credentials continue to belong to the original application rather than being duplicated for Vash.
+## 2. Current stage status
 
-## 2. AI engine and model configuration system
+| Stage | Scope | Status |
+|---|---|---|
+| Stage 0 | Current-state audit | Completed |
+| Stage 1 | Core schema and supporting foundation | Implemented |
+| Stage 2 | Recorder and durable event contract | S2.1–S2.4 implemented; focused verification reported green |
+| Stage 3 | Action/Attempt lifecycle, leases, fencing, uncertain-outcome recovery | Next |
 
-The branch contains a substantial engine configuration implementation.
+Stage numbering is defined in [`roadmap.md`](roadmap.md). Do not use the older numbering that called the Recorder Stage 3 and shifted later stages.
 
-**Backend additions:**
-- `backend/app/models/engine.py`
-- `backend/app/schemas/engine.py`
-- `backend/app/api/engine.py`
-- `backend/app/services/engine_service.py`
-- `backend/app/services/engine_connection.py`
-- `backend/app/services/engine_credentials.py`
-- `backend/app/services/engine_providers.py`
+## 3. Stage 1 — Database foundation
 
-This includes:
-- Provider credential management.
-- Engine/model profiles.
-- Project-level engine configuration.
-- Agent-to-engine assignments.
-- Provider integration and connection handling.
-- Model configuration and related API endpoints.
+The initial Vash execution schema is in migration `0008_vash_core_work_execution.py` (revision `0008_vash_core`). It creates the core work/execution tables, including `actions`, `action_attempts`, and `work_item_leases`.
 
-There are also associated frontend changes in `frontend/src/Engine.jsx`, `frontend/src/api.js` and `frontend/src/styles.css`.
+Migration `0009_vash_supporting_foundation.py` (revision `0009_vash_foundation`) adds the supporting producer, resource, stream-counter, ledger-event, and model-assessment tables.
 
-The existing engine system is important for Vash because Vash should reference the application's model/provider identities instead of creating a completely separate configuration system.
+The core models are in:
 
-## 3. Initial Vash core schema
-
-Added migration:
-
-`0008_vash_core_work_execution.py`
-
-This establishes the initial 12 Vash tables:
-
-- `work_requests`
-- `work_items`
-- `task_revisions`
-- `task_dependencies`
-- `execution_cycles`
-- `agent_definitions`
-- `model_configurations`
-- `agent_runs`
-- `model_segments`
-- `work_item_leases`
-- `actions`
-- `action_attempts`
-
-These establish the database structures for work requests, task organisation, versioned agent/model definitions and execution records.
-
-The Action and Attempt distinction is represented in the schema: a logical action is separate from its physical execution attempt.
-
-## 4. Supporting Vash foundation — latest work
-
-Added migration:
-
-`0009_vash_supporting_foundation.py`
-
-This extends the Vash schema from 12 to 20 tables.
-
-The eight additional tables are:
-
-- `producer_registry`
-- `producer_event_permissions`
-- `resource_pools`
-- `model_resource_pools`
-- `resource_reservations`
-- `event_stream_counters`
-- `ledger_events`
-- `model_tier_assessments`
-
-Also added:
+- `backend/app/models/vash.py`
 - `backend/app/models/vash_foundation.py`
-- `backend/app/repositories/vash.py`
-- `backend/app/services/vash_core_service.py`
 
-The supporting models provide the storage structures for producer identity, permissions, resource pools, reservations, event records and model capability assessments.
+## 4. Stage 2 — Recorder completion
 
-The existing Vash definitions were also linked to the application catalogue:
-- `agent_definitions.source_agent_id` references the existing application agent.
-- `model_configurations.source_engine_profile_id` references the existing engine profile.
+### S2.1 — Event contract and producer validation
 
-These are optional source links; Vash retains its own execution-time snapshots.
+- `backend/app/schemas/vash_events.py` defines the versioned submission contract.
+- `backend/app/services/vash_recorder.py` resolves producers, producer instances, permissions, stream identity, and related-record references.
+- Caller-supplied Recorder-controlled fields are rejected.
+- Producer trust/assurance/fencing requirements come from the matched enabled permission. `source` is resolved from the producer registry; `original_source` remains separate descriptive provenance.
 
-## 5. PostgreSQL testing infrastructure
+### S2.2 — Canonical serialization and hashing
 
-The branch also includes a dedicated PostgreSQL integration-testing setup:
+- `backend/app/services/vash_event_hashing.py` owns canonical JSON, canonical timestamps, event hash creation, and hash verification.
+- The V1 SHA-256 preimage uses domain tag `vash.ledger.event.v1`, a big-endian 64-bit canonical-document length, the canonical bytes, and an explicitly marked genesis/predecessor encoding.
+- `original_source_kind` and `original_source_identifier` are included in the canonical hash document.
 
-- PostgreSQL fixtures and database isolation.
-- A dedicated integration-test database.
-- Migration revision checks.
-- Tests for authentication, projects, database integrity, selections and project integrations.
-- Vash core schema tests.
-- New Stage 1 foundation schema tests.
+### S2.3 — Transactional persistence
 
-This gives us a separate way to verify actual PostgreSQL behaviour instead of relying only on SQLite unit tests.
+- `RecorderValidationService.append_event()` persists a validated event and advances its stream counter in one transaction.
+- A per-stream counter row is created with `ON CONFLICT DO NOTHING`, then locked with `SELECT ... FOR UPDATE` for sequence/hash allocation.
+- The existing partial unique index is the idempotency concurrency authority. Equivalent retries return the existing event; different content under the same identity raises `idempotency_conflict`.
+- Failures roll back the event and counter change together.
 
-## 6. Current implementation boundaries
+### S2.4 — Append-only protection, notification, and replay
 
-The Ledger currently has the schema and basic persistence foundation, but it does not yet have the Stage 2 Recorder implementation.
+- Migration `0012_vash_event_hardening.py` installs row triggers that reject `UPDATE`/`DELETE` on `vash.ledger_events` and emit a PostgreSQL notification after inserts commit.
+- Accepted notification channel: `vash_ledger_events`.
+- Accepted payload fields: `event_id`, `stream_id`, `stream_seq`.
+- `backend/app/services/vash_event_stream.py` decodes notification payloads and provides `current_position()` / `read_after()` over persisted data. Notifications remain best-effort wake-up signals; persisted events are authoritative.
 
-Specifically, there is currently no completed:
-- Event ingestion API.
-- Producer authentication/permission enforcement at the Recorder boundary.
-- Event submission contract.
-- Idempotent event processing.
-- Commit-ordered stream sequence handling.
-- Canonical event serialization and hash-chain implementation.
-- Append-only enforcement and notification handling.
+For full behavior, field lists, hash details, exact repository methods, tests, and limitations, read [`architecture/vash-ledger.md`](architecture/vash-ledger.md).
 
-The `ledger_events` table exists, but event writes are deliberately not exposed through the repository.
+## 5. Migration state
 
-I have also deliberately avoided implementing workflow allocation, scheduling or other deterministic Orchestrator behaviour. Those decisions remain with the respective owners.
+The inspected Vash migration chain is:
 
-## 7. Current status and next work
+1. `0008_vash_core`
+2. `0009_vash_foundation`
+3. `0010_vash_producer_instances`
+4. `0011_vash_producer_perm_checks`
+5. `0012_vash_event_hardening`
 
-The latest Stage 1 implementation has been pushed, but migration and PostgreSQL verification are still outstanding.
+The inspected branch head is `0012_vash_event_hardening`. Check the local `alembic heads` and `alembic current` before database work. Do not infer the development database revision from the test database or from this handoff.
 
-One known integration issue: `backend/tests/postgres/conftest.py` still expects `0008_vash_core`. It needs to be updated to recognise `0009_vash_foundation` before the integration tests can run against the new head.
+## 6. Verification record
 
-The next major Ledger stage is Stage 2: Recorder and durable event contract.
+Reported focused Stage 2 results after S2.4:
 
-Before implementing it, we need to agree on the shared event catalogue, event fields, producer requirements and submission contract between Orchestrator and Ledger.
+- Unit/contract tests: **207 passed**.
+- Combined relevant PostgreSQL tests: **51 passed**.
+- S2.4 migration downgrade/upgrade round-trip succeeded on the isolated test database; the event-stream and persistence subset then reported **21 passed**.
 
+The focused tests are the Stage 2 verification gate. The broader repository suites have unrelated pre-existing failures; do not expand this Ledger task into fixing unrelated Orchestrator or application test failures.
 
-## 6. Stage 2 — Recorder implementation progress
+PostgreSQL test database:
 
-### S2.1 — Event Contract and Producer Validation
+```powershell
+$env:DB_NAME = 'ai_engineering_workspace_api_test'
+```
 
-**Status: Implemented; independent review pending.**
+Never use `ai_engineering_workspace` for tests or migration experiments. See the architecture reference for exact focused pytest commands.
 
-Added the initial event contract and Recorder validation foundation.
+## 7. Known limitations — do not silently work around
 
-New files:
-- `backend/app/schemas/vash_events.py`
-- `backend/app/services/vash_recorder.py`
-- `backend/tests/test_vash_event_contract.py`
-- `backend/tests/test_vash_recorder_validation.py`
+1. No production authentication boundary currently creates `ProducerContext`; the trusted producer-instance registration/authentication binding is incomplete. Do not expose a public event-ingestion API until this is addressed.
+2. `ledger_events` has no composite FK to `producer_instances`; producer-instance ownership is enforced by the Recorder.
+3. `profile_scope_id` is copied from the producer registry. Project/profile-scope consistency is unresolved.
+4. Fencing is not implemented. Events requiring fencing are rejected; non-fenced events use a null fencing token.
+5. Append-only protection rejects row `UPDATE` and `DELETE`, but does not block `TRUNCATE` or a privileged owner disabling triggers. Broader privilege/tamper hardening is Stage 10.
+6. Notifications are not durable and there is no long-running listener/acknowledgement service yet.
+7. S2.4 replay is an internal primitive, not a public Reader API or evidence-packet implementation.
 
-Modified:
-- `backend/app/repositories/vash.py`
+## 8. Next work
 
-Reported capabilities:
+**Next: Stage 3 — Action/Attempt lifecycle.** The database already has the core Action, Attempt, and lease structures from Stage 1, but the runtime lifecycle and authority semantics still need to be implemented.
 
-- Versioned event submission contract.
-- Strict validation of event structure, event types, timestamps and payloads.
-- Rejection of caller-supplied Recorder-controlled fields.
-- Separation of authenticated producer identity from original information source.
-- Producer resolution through `producer_registry`.
-- Producer permission enforcement through `producer_event_permissions`.
-- Dot-delimited event permission prefix matching.
-- Trust class, assurance grade and fencing requirements resolved from registered permissions.
-- Project stream resolution using `project:<project_uuid>`.
-- Validation of project and related Vash record references.
+Stage 3 must be designed against the existing schema and Ledger contracts. In particular, do not invent a fencing algorithm or lifecycle transition rules in a documentation-only update. Establish the required state model, attempt relationships, lease/authority rules, and uncertain-outcome behavior before implementation.
 
-Reported tests:
-- Focused S2.1 tests: 70 passed, 2 warnings.
-- Broader SQLite suite: 332 passed, 1 skipped, 55 errors.
-
-The broader-suite errors were reported in existing test areas involving PostgreSQL-specific model registration and SQLite fixtures. Their causes remain subject to independent verification.
-
-No migrations, public ingestion endpoints, event persistence, sequence allocation, hashing, idempotency implementation, notifications or Orchestrator changes were reported.
-
-### Outstanding issue
-
-Project-to-profile-scope consistency remains unresolved. The implementation uses the resolved producer registry's `profile_scope_id` rather than inventing a default. This must be reconciled with the intended project/profile ownership model before it becomes a persisted event invariant.
-
-### Next work
-
-Continue with Stage 2 hashing and deterministic event representation, followed by transactional Recorder persistence, sequencing and idempotency.
-
-Do not begin Stage 3 Action/Attempt lifecycle implementation until Stage 2 is completed and verified.
+No Stage 2 work should be reopened unless code review or a concrete failure identifies a defect in the accepted contract.

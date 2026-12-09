@@ -1,58 +1,77 @@
-# Vash Ledger — Implementation Roadmap Summary
+# Vash — Implementation Roadmap
 
-The goal is to build **Vash Ledger and its supporting infrastructure inside the existing Vash application**. The Ledger will become the reliable source of structured history and evidence for Vash's operations: what happened, which agent or runtime produced it, what can be trusted about it, and what evidence supports the current state.
+The goal is to build Vash's execution history and evidence infrastructure inside the existing AI Engineering Workspace application. The Ledger is the reliable structured record of what happened and what evidence supports it; it is not another Orchestrator.
 
-It is not intended to become another Orchestrator. **O remains the central decision-maker**, while the Ledger provides the reliable records and information O needs to make decisions.
+**Numbering convention:** Stage 0 is the initial repository/capability audit. Stage 1 is core schema integration. Stage 2 is the Recorder. This is the convention used by `docs/handoff.md` and the implementation discussions. Older notes that numbered the audit as Stage 1 and shifted subsequent stages by one are superseded by this roadmap.
 
-## 1. Core architecture principles
+## 1. Architectural principles
 
-- **One Orchestrator:** O controls workflow, task allocation, agent roles and exact model assignments. Agents are specialist workers, not independent schedulers.
-- **Deterministic recording:** All events enter through a trusted Recorder. Agents and models do not write directly to PostgreSQL or assign themselves trusted identities.
-- **Reliable history:** PostgreSQL is the canonical structured store. Events need validation, idempotency, ordered cursors and integrity protection.
-- **Safe execution tracking:** A logical Action is distinct from each physical Attempt. Retries, uncertain outcomes, leases and stale workers must be handled safely.
-- **Evidence-based verification:** Verification must refer to the exact workspace snapshot, task revision and scope that were tested.
-- **Bounded reads:** A Reader produces reproducible evidence packets and current-state views instead of making O replay the entire event history.
-- **Supporting components stay in their lanes:** Profiler derives model-performance information; Supervisor detects mechanical issues and resource signals. Neither takes over O's decision-making.
+- **One Orchestrator:** O controls workflow, task allocation, worker roles, and model assignments. Specialist agents do not become independent schedulers.
+- **Trusted recording:** events enter through the Recorder boundary. Producers do not assign their own trusted identity, stream sequence, trust class, or hashes.
+- **Durable history:** PostgreSQL is the canonical structured store. Event validation, idempotency, sequence allocation, and hash-chain integrity belong to the Recorder.
+- **Safe execution tracking:** a logical Action is distinct from each physical Attempt. Retries, leases, fencing, and uncertain external outcomes require explicit lifecycle rules.
+- **Evidence-bound verification:** verification results must refer to the exact workspace/task state and scope that were tested.
+- **Bounded reads:** future Reader/evidence-packet work should provide reproducible bounded views instead of requiring O to replay the whole event history.
+- **Supporting components stay in their lanes:** Profiler derives model-performance information; Supervisor detects mechanical execution/resource signals. Neither takes over O's decisions.
+- **Avoid log-archive bloat:** retain useful structured events, observations, references, and hashes rather than routinely storing full conversations, complete diffs, or every heartbeat.
 
-The design also avoids turning the Ledger into a massive log archive. It should retain useful structured events, observations, references and hashes rather than routinely storing full conversations, complete diffs or every heartbeat.
+## 2. Stages and status
 
-## 2. Implementation sequence
+| Stage | Name | Objective | Status |
+|---|---|---|---|
+| 0 | Current-state and capability audit | Inspect the repository, database, migrations, application models, and runtime capabilities. Establish the verified baseline and compatibility gaps. | Completed as the initial baseline |
+| 1 | Core schema integration | Map Vash entities to the existing application and add the initial work/execution and supporting database structures without duplicating application identities. | Implemented (`0008_vash_core`, `0009_vash_foundation`) |
+| 2 | Recorder and durable event contract | Validate producer submissions, canonicalize and hash events, persist them transactionally with idempotency and per-stream order, protect persisted events, and provide notification/replay primitives. | S2.1–S2.4 implemented; see [`architecture/vash-ledger.md`](architecture/vash-ledger.md) |
+| 3 | Action/Attempt lifecycle | Implement logical Action and physical Attempt lifecycles, execution ownership/leases, fencing, retries, and recovery when an external operation's outcome is uncertain. | Next |
+| 4 | Runtime adapter | Connect verified OpenCode/runtime events to the trusted Recorder without assuming telemetry the runtime does not expose. | Later |
+| 5 | Workspace evidence and verification | Record compact workspace/file-change observations and snapshots, and bind verification results to the exact state tested. | Later |
+| 6 | Reader and evidence packets | Build deterministic, bounded reads and reproducible evidence packets for O and application consumers. | Later |
+| 7 | O allocation integration | Record O's assignments and decisions with the evidence and configuration references behind them. | Later |
+| 8 | Profiler | Develop task-level model-performance profiles and prediction calibration from comparable, verified evidence. | Later |
+| 9 | Supervisor, quota, and UI integration | Add mechanical execution monitoring, resource/quota observations, and read APIs for the existing frontend. | Later |
+| 10 | Integrity hardening | Add database privilege controls, external signed checkpoints, backup/recovery procedures, and operational safeguards. | Later |
 
-The roadmap has 11 stages, including an initial preparation stage:
+### 2.1 Stage 2 sub-stages
 
-1. **Current-state audit:** Inspect the actual repository, database, migrations, existing application features and runtime capabilities. Establish what already exists and what is still unknown.
-2. **Core schema integration:** Map Vash's logical entities to the existing application and introduce the first safe database structures without duplicating existing users, projects or configuration.
-3. **Recorder:** Build the trusted event-ingestion path, including producer permissions, validation, idempotency, ordered event storage and hash-chain integrity.
-4. **Action/Attempt lifecycle:** Implement execution state tracking, leases, fencing and recovery when an external operation's outcome is uncertain.
-5. **Runtime adapter:** Connect verified OpenCode/runtime events to the Recorder without assuming unsupported telemetry is available.
-6. **Workspace evidence and verification:** Record compact file-change observations and snapshots, then bind verification results to the exact state tested.
-7. **Reader and evidence packets:** Build deterministic, bounded reads that O and the application can use reliably.
-8. **O allocation integration:** Record O's assignments and decisions, together with the evidence and configuration references behind them.
-9. **Profiler:** Develop task-level model-performance profiles and prediction calibration using comparable, verified evidence.
-10. **Supervisor, quota and UI integration:** Add mechanical execution monitoring, resource/quota observations and read APIs for the existing frontend.
-11. **Integrity hardening:** Complete database privilege controls, external signed checkpoints, backup/recovery procedures and operational safeguards.
+| Sub-stage | Responsibility | Status |
+|---|---|---|
+| S2.1 | Event submission contract and producer validation | Implemented |
+| S2.2 | Deterministic serialization and event hashing | Implemented |
+| S2.3 | Transactional persistence, sequence allocation, hash-chain continuation, and idempotency | Implemented |
+| S2.4 | Append-only row protection, post-commit PostgreSQL notifications, and persisted forward replay | Implemented |
 
-## 3. How development will work
+S2.4's accepted notification contract is channel `vash_ledger_events` with JSON fields `event_id`, `stream_id`, and `stream_seq`. Notifications are wake-up signals; replay from the persisted event stream is authoritative. See the Stage 2 architecture reference for the full contract and limitations.
 
-There are two interchangeable working modes:
+## 3. Current implementation boundaries
 
-- **Study and build:** Learn the concepts needed for the current stage, connect them to Vash's design and code, then implement them. The intention is to learn through building rather than follow a separate textbook course.
-- **Agentic build:** Use ChatGPT for architecture interpretation, data contracts, core implementation and review, while OpenCode handles repository inspection, tests, debugging and targeted code changes.
+The Stage 2 Recorder is an internal trusted service, not a public ingestion API. A production authentication/registration boundary for constructing `ProducerContext` is still missing. Fencing is intentionally unavailable: submissions whose matched permission requires fencing are rejected. These are known prerequisites/limitations, not permission to invent a substitute implementation.
 
-Both modes follow the same implementation order and acceptance criteria. We can switch between them without restarting completed work.
+The `actions`, `action_attempts`, and `work_item_leases` tables already exist in the Stage 1 schema. Stage 3 must implement their lifecycle and authority semantics; table existence alone does not mean those behaviors are complete.
 
-## 4. Important constraints
+Broader tamper hardening, including privilege separation and protection against privileged trigger disabling or `TRUNCATE`, belongs to Stage 10. S2.4 currently provides row-level `UPDATE`/`DELETE` protection only.
 
-Vash will extend the existing application rather than create a second Ledger application or database. Existing authentication, projects, libraries, engine configuration and frontend functionality must be preserved.
+## 4. Development workflow
 
-The proposed SQL schema is a design reference, not something to blindly execute against the current database. Existing IDs, ORM models and Alembic migrations must first be reconciled. Git changes, migrations and database operations must also be protected and independently verified.
+Two working modes are supported:
 
-## 5. Where development starts
+- **Study and build:** learn the concepts required for the current stage, relate them to Vash's design, then implement.
+- **Agentic build:** use the architecture/reference docs and focused instructions as durable context; use repository agents/tools for inspection, implementation, and tests; review completion reports against the actual code and tests.
 
-The first task is **Stage 0: Current-state and capability mapping**.
+Both modes follow the same stages and acceptance boundaries. A completed stage should leave behind:
 
-Before implementing the Ledger schema, we need to understand the current `ledger` branch, local working tree, PostgreSQL structure, existing application models, migration history and what OpenCode actually exposes.
+1. Its accepted scope and decisions in the architecture/reference documents.
+2. A current handoff status and next stage.
+3. A concise implementation file map.
+4. Focused verification commands and actual outcomes.
+5. Explicit unresolved limitations and approval gates.
 
-The result should be a verified baseline and a clear compatibility/gap report. Only then do we move into the first database implementation.
+Keep tests proportionate: test the important invariants and risky boundaries rather than adding a separate test for every trivial permutation. Use PostgreSQL for PostgreSQL-specific transactions, triggers, concurrency, and migration behavior.
 
-**Overall direction:** Build the Ledger as a dependable foundation for Vash's execution history, evidence, verification and future decision-making — incrementally, inside the existing application, without changing O's architectural role or introducing unnecessary complexity.
+## 5. Database and repository safety
+
+- Extend the existing application and database; do not create a parallel Vash identity or project system.
+- Reconcile ORM models with Alembic migrations before schema changes.
+- Use `ai_engineering_workspace_api_test` for isolated PostgreSQL integration tests.
+- Never run migration experiments or PostgreSQL integration tests against the development database `ai_engineering_workspace`.
+- Do not modify the separate contributor-owned root handoff documents `LEDGER_COMPATIBILITY_REPORT.md` and `ORCHESTRATOR_HANDOFF_SUMMARY.md` when updating Ledger documentation.
+- Do not commit, push, reset, clean, or discard work unless the repository owner explicitly directs it.
