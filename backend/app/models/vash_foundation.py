@@ -314,6 +314,11 @@ class EventStreamCounter(Base):
 class LedgerEvent(Base):
     """Typed event record. Event ingestion and hash creation are Stage 2 work.
 
+    Persisted rows are append-only at the database level: UPDATE and DELETE are
+    rejected by a trigger.  Committed inserts emit a best-effort notification on
+    the ``vash_ledger_events`` channel; that notification is a wake-up signal,
+    not the authoritative event source.
+
     ``source`` is a snapshot of the trusted producer's registered
     ``producer_kind``; it is not derived from the producer key or from the
     producer-supplied original-source descriptor.  ``original_source_kind`` and

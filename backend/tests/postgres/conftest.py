@@ -21,7 +21,7 @@ from app.services.auth_service import AuthService
 
 
 TEST_DATABASE_NAME = "ai_engineering_workspace_api_test"
-EXPECTED_ALEMBIC_REVISION = "0011_vash_producer_perm_checks"
+EXPECTED_ALEMBIC_REVISION = "0012_vash_event_hardening"
 TEST_SESSION_SECRET = "wp8-postgres-integration-test-secret-minimum-32-chars"
 
 TestSessionLocal = sessionmaker(

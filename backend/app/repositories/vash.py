@@ -316,6 +316,30 @@ class VashRepository:
     def add_event(self, record: LedgerEvent) -> LedgerEvent:
         return self._add(record)
 
+    def list_events_after(
+        self,
+        stream_id: str,
+        after_sequence: int,
+        limit: int = 500,
+    ) -> list[LedgerEvent]:
+        """Return committed events after a stream position, in sequence order.
+
+        ``stream_seq`` is the authoritative event-stream position defined by the
+        existing schema.  Consumers resume forward from the last sequence they
+        processed rather than relying on notification order or delivery.
+        """
+
+        return (
+            self.db.query(LedgerEvent)
+            .filter(
+                LedgerEvent.stream_id == stream_id,
+                LedgerEvent.stream_seq > after_sequence,
+            )
+            .order_by(LedgerEvent.stream_seq)
+            .limit(limit)
+            .all()
+        )
+
     def get_stream_counter(self, stream_id: str) -> EventStreamCounter | None:
         return self.db.get(EventStreamCounter, stream_id)
 
