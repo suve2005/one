@@ -36,6 +36,15 @@ EXPECTED_TABLES = {
     "work_item_leases",
     "actions",
     "action_attempts",
+    "producer_registry",
+    "producer_instances",
+    "producer_event_permissions",
+    "resource_pools",
+    "model_resource_pools",
+    "resource_reservations",
+    "event_stream_counters",
+    "ledger_events",
+    "model_tier_assessments",
 }
 
 

@@ -74,9 +74,12 @@ excluded:
 * ``previous_event_hash`` - supplied separately to :func:`compute_event_hash`.
 * ``event_hash`` - the function output.
 * ``payload_hash`` - no storage column or agreed contract exists yet.
-* ``original_source`` - Stage 2.1 submission metadata currently has no
-  corresponding ``ledger_events`` column, so including it would make
-  verification from the persisted record impossible.
+
+The producer-supplied original-source descriptor is persisted as two fields,
+``original_source_kind`` and ``original_source_identifier``.  Both are hashed
+and are emitted as explicit ``null`` values when no descriptor was supplied, so
+the persisted record can always be verified exactly.  The combined
+``original_source`` submission object is not itself a persisted field.
 
 The stream identity (``stream_id``), committed sequence (``stream_seq``),
 producer identity and trusted recorder metadata all participate in the hash.
@@ -113,6 +116,8 @@ HASHED_EVENT_FIELDS: Final[frozenset[str]] = frozenset(
         "event_type",
         "schema_version",
         "source",
+        "original_source_kind",
+        "original_source_identifier",
         "trust_class",
         "assurance_grade",
         "requires_fencing",
@@ -175,6 +180,8 @@ class CanonicalLedgerEvent:
     profile_scope_id: str | None
     project_id: UUID | None
 
+    original_source_kind: str | None = None
+    original_source_identifier: str | None = None
     request_id: UUID | None = None
     work_item_id: UUID | None = None
     task_revision_id: UUID | None = None
@@ -246,6 +253,12 @@ def canonical_event_document(
             event.schema_version, "schema_version"
         ),
         "source": _text(event.source, "source"),
+        "original_source_kind": _optional_text(
+            event.original_source_kind, "original_source_kind"
+        ),
+        "original_source_identifier": _optional_text(
+            event.original_source_identifier, "original_source_identifier"
+        ),
         "trust_class": _text(event.trust_class, "trust_class"),
         "assurance_grade": _text(
             event.assurance_grade, "assurance_grade"

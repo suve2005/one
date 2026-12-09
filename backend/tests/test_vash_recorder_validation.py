@@ -23,9 +23,13 @@ from app.services.vash_recorder import (
 )
 
 
+DEFAULT_PRODUCER_INSTANCE_KEY = "runtime-adapter-a:worker-1"
+
+
 class FakeVashRepository:
     def __init__(self) -> None:
         self.producers = {}
+        self.producer_instances = {}
         self.permissions = {}
         self.projects = {}
         self.requests = {}
@@ -43,6 +47,11 @@ class FakeVashRepository:
 
     def get_producer(self, producer_id):
         return self.producers.get(producer_id)
+
+    def get_producer_instance(self, producer_id, producer_instance_key):
+        return self.producer_instances.get(
+            (producer_id, producer_instance_key)
+        )
 
     def list_producer_permissions(self, producer_id):
         return list(self.permissions.get(producer_id, []))
@@ -115,7 +124,24 @@ def producer(repository):
         enabled=True,
     )
     repository.producers[producer.producer_id] = producer
+
+    instance = SimpleNamespace(
+        producer_instance_id=uuid4(),
+        producer_id=producer.producer_id,
+        producer_instance_key=DEFAULT_PRODUCER_INSTANCE_KEY,
+        enabled=True,
+    )
+    repository.producer_instances[
+        (producer.producer_id, instance.producer_instance_key)
+    ] = instance
     return producer
+
+
+@pytest.fixture
+def producer_instance(repository, producer):
+    return repository.producer_instances[
+        (producer.producer_id, DEFAULT_PRODUCER_INSTANCE_KEY)
+    ]
 
 
 @pytest.fixture
@@ -318,9 +344,10 @@ def _add_event(repository, project, event_id=None, stream_id=None):
     return event
 
 
-def _context(producer, subject=None):
+def _context(producer, subject=None, instance_key=DEFAULT_PRODUCER_INSTANCE_KEY):
     return ProducerContext(
         producer_id=producer.producer_id,
+        producer_instance_key=instance_key,
         authenticated_subject=subject,
     )
 
@@ -331,7 +358,7 @@ def _assert_code(exc_info, code):
 
 
 def test_valid_submission_resolves_trusted_envelope(
-    service, project, producer, permission
+    service, project, producer, producer_instance, permission
 ):
     validated = service.validate(
         _submission(project),
@@ -341,7 +368,12 @@ def test_valid_submission_resolves_trusted_envelope(
     assert validated.stream_id == f"project:{project.id}"
     assert validated.producer_id == producer.producer_id
     assert validated.producer_key == producer.producer_key
+    assert (
+        validated.producer_instance_key
+        == producer_instance.producer_instance_key
+    )
     assert validated.producer_kind == producer.producer_kind
+    assert validated.source == producer.producer_kind
     assert validated.profile_scope_id == producer.profile_scope_id
     assert (
         validated.producer_event_permission_id
@@ -350,20 +382,26 @@ def test_valid_submission_resolves_trusted_envelope(
     assert validated.trust_class == "agent_reported"
     assert validated.assurance_grade == "claimed"
     assert validated.requires_fencing is False
+    assert validated.fencing_token is None
+    assert validated.original_source_kind is None
+    assert validated.original_source_identifier is None
 
 
 def test_unknown_producer_is_rejected(service, project):
     with pytest.raises(RecorderValidationError) as exc_info:
         service.validate(
             _submission(project),
-            ProducerContext(producer_id=uuid4()),
+            ProducerContext(
+                producer_id=uuid4(),
+                producer_instance_key="unknown-instance",
+            ),
         )
 
     _assert_code(exc_info, "producer_not_found")
 
 
 def test_disabled_producer_is_rejected(
-    service, project, producer, permission
+    service, project, producer, producer_instance, permission
 ):
     producer.enabled = False
 
@@ -371,6 +409,87 @@ def test_disabled_producer_is_rejected(
         service.validate(_submission(project), _context(producer))
 
     _assert_code(exc_info, "producer_disabled")
+
+
+def test_unknown_producer_instance_is_rejected(
+    service, project, producer, permission
+):
+    with pytest.raises(RecorderValidationError) as exc_info:
+        service.validate(
+            _submission(project),
+            _context(producer, instance_key="unregistered-instance"),
+        )
+
+    _assert_code(exc_info, "producer_instance_not_found")
+    assert exc_info.value.field == "producer_instance_key"
+
+
+def test_disabled_producer_instance_is_rejected(
+    service, project, producer, producer_instance, permission
+):
+    producer_instance.enabled = False
+
+    with pytest.raises(RecorderValidationError) as exc_info:
+        service.validate(_submission(project), _context(producer))
+
+    _assert_code(exc_info, "producer_instance_disabled")
+    assert exc_info.value.field == "producer_instance_key"
+
+
+def test_instance_key_cannot_select_another_producers_instance(
+    service, repository, project, producer, permission
+):
+    other_producer = SimpleNamespace(
+        producer_id=uuid4(),
+        profile_scope_id="profile-scope-2",
+        producer_key="runtime-adapter-b",
+        producer_kind="runtime_adapter",
+        authenticated_subject="runtime-adapter-b-subject",
+        enabled=True,
+    )
+    repository.producers[other_producer.producer_id] = other_producer
+    repository.producer_instances[
+        (other_producer.producer_id, "shared-instance-key")
+    ] = SimpleNamespace(
+        producer_instance_id=uuid4(),
+        producer_id=other_producer.producer_id,
+        producer_instance_key="shared-instance-key",
+        enabled=True,
+    )
+
+    with pytest.raises(RecorderValidationError) as exc_info:
+        service.validate(
+            _submission(project),
+            _context(producer, instance_key="shared-instance-key"),
+        )
+
+    _assert_code(exc_info, "producer_instance_not_found")
+
+
+def test_repository_owner_mismatch_is_rejected(
+    service, repository, project, producer, permission
+):
+    other_producer_id = uuid4()
+    repository.get_producer_instance = lambda producer_id, key: SimpleNamespace(
+        producer_instance_id=uuid4(),
+        producer_id=other_producer_id,
+        producer_instance_key=key,
+        enabled=True,
+    )
+
+    with pytest.raises(RecorderValidationError) as exc_info:
+        service.validate(_submission(project), _context(producer))
+
+    _assert_code(exc_info, "producer_instance_owner_mismatch")
+
+
+def test_producer_context_rejects_blank_instance_key(producer):
+    for blank_key in ("", "   "):
+        with pytest.raises(ValueError, match="producer_instance_key"):
+            ProducerContext(
+                producer_id=producer.producer_id,
+                producer_instance_key=blank_key,
+            )
 
 
 def test_authenticated_subject_must_match_registry(
@@ -455,14 +574,27 @@ def test_most_specific_permission_wins(
     assert validated.assurance_grade == "claimed"
 
 
-def test_permission_fencing_requirement_is_propagated(
+def test_required_fencing_event_is_rejected_until_fencing_exists(
     service, project, producer, permission
 ):
     permission.requires_fencing = True
 
+    with pytest.raises(RecorderValidationError) as exc_info:
+        service.validate(_submission(project), _context(producer))
+
+    _assert_code(exc_info, "fencing_required_unavailable")
+    assert exc_info.value.field == "fencing_token"
+
+
+def test_non_fenced_event_has_null_fencing_token(
+    service, project, producer, permission
+):
+    permission.requires_fencing = False
+
     validated = service.validate(_submission(project), _context(producer))
 
-    assert validated.requires_fencing is True
+    assert validated.requires_fencing is False
+    assert validated.fencing_token is None
 
 
 def test_project_must_exist(service, producer, permission):
@@ -754,6 +886,7 @@ def test_authenticated_producer_stays_separate_from_original_source(
 
     assert validated.producer_id == producer.producer_id
     assert validated.producer_kind == "runtime_adapter"
+    assert validated.source == "runtime_adapter"
     assert (
         validated.submission.agent_definition_id
         == agent_definition.agent_definition_id
@@ -761,6 +894,42 @@ def test_authenticated_producer_stays_separate_from_original_source(
     assert validated.original_source is not None
     assert validated.original_source.kind == "agent"
     assert validated.original_source.identifier == "architect"
+    assert validated.original_source_kind == "agent"
+    assert validated.original_source_identifier == "architect"
+
+
+def test_source_is_the_registry_producer_kind_snapshot(
+    service, project, producer, permission
+):
+    producer.producer_key = "runtime-adapter-a"
+    producer.producer_kind = "provider_adapter"
+
+    validated = service.validate(
+        _submission(
+            project,
+            original_source=EventOriginalSource(
+                kind="agent",
+                identifier="architect",
+            ),
+        ),
+        _context(producer),
+    )
+
+    # `source` follows the trusted registry kind, not producer_key and not the
+    # producer-supplied original-source kind.
+    assert validated.source == "provider_adapter"
+    assert validated.producer_key == "runtime-adapter-a"
+    assert validated.original_source_kind == "agent"
+
+
+def test_absent_original_source_has_deterministic_null_fields(
+    service, project, producer, permission
+):
+    validated = service.validate(_submission(project), _context(producer))
+
+    assert validated.original_source is None
+    assert validated.original_source_kind is None
+    assert validated.original_source_identifier is None
 
 
 def test_event_type_prefix_boundary_helper():

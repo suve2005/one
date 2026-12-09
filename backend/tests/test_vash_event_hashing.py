@@ -329,6 +329,8 @@ def test_previous_hash_accepts_lowercase_hex_and_bytes_equally():
         ("event_type", "agent.report.failed"),
         ("schema_version", 2),
         ("source", "provider_adapter"),
+        ("original_source_kind", "agent"),
+        ("original_source_identifier", "architect"),
         ("trust_class", "provider_observed"),
         ("assurance_grade", "observed"),
         ("requires_fencing", True),
@@ -380,6 +382,56 @@ def test_hash_contract_lists_exactly_the_serialized_event_fields():
     assert "event_hash" not in document["event"]
     assert "payload_hash" not in document["event"]
     assert "original_source" not in document["event"]
+    assert document["event"]["original_source_kind"] is None
+    assert document["event"]["original_source_identifier"] is None
+
+
+def test_original_source_values_are_hashed_fields():
+    with_source = _event(
+        original_source_kind="agent",
+        original_source_identifier="architect",
+    )
+    without_source = _event()
+
+    document = canonical_event_document(with_source)
+    assert document["event"]["original_source_kind"] == "agent"
+    assert document["event"]["original_source_identifier"] == "architect"
+
+    assert canonical_event_bytes(with_source) != canonical_event_bytes(
+        without_source
+    )
+    assert compute_event_hash(with_source, None) != compute_event_hash(
+        without_source, None
+    )
+
+
+def test_absent_original_source_is_the_same_as_explicit_none():
+    implicit = _event()
+    explicit = _event(
+        original_source_kind=None,
+        original_source_identifier=None,
+    )
+
+    assert canonical_event_bytes(implicit) == canonical_event_bytes(explicit)
+    assert compute_event_hash(implicit, None) == compute_event_hash(
+        explicit, None
+    )
+
+
+def test_original_source_kind_and_identifier_are_independently_covered():
+    base = _event(
+        original_source_kind="agent",
+        original_source_identifier="architect",
+    )
+    other_kind = replace(base, original_source_kind="orchestrator")
+    other_identifier = replace(base, original_source_identifier="reviewer")
+
+    assert compute_event_hash(base, None) != compute_event_hash(
+        other_kind, None
+    )
+    assert compute_event_hash(base, None) != compute_event_hash(
+        other_identifier, None
+    )
 
 
 # Hash verification
@@ -412,6 +464,8 @@ def test_tampered_payload_fails_verification():
         ("producer_id", UUID("88888888-8888-4888-8888-888888888888")),
         ("stream_seq", 99),
         ("source", "provider_adapter"),
+        ("original_source_kind", "agent"),
+        ("original_source_identifier", "architect"),
         ("fencing_token", 42),
     ],
 )
@@ -496,6 +550,8 @@ def _golden_event() -> CanonicalLedgerEvent:
         profile_scope_id="profile-scope-1",
         project_id=PROJECT_ID,
         request_id=UUID("99999999-9999-4999-8999-999999999999"),
+        original_source_kind="agent",
+        original_source_identifier="architect",
         payload={"z": 1, "a": {"text": "café", "ok": True}},
     )
 
@@ -507,8 +563,9 @@ def test_frozen_canonical_document_vector():
         b'"causation_event_id":null,"correlation_id":null,"cycle_id":null,'
         b'"event_type":"agent.report.completed","fencing_token":null,'
         b'"idempotency_key":null,"model_configuration_id":null,"model_segment_id":null,'
-        b'"occurred_at":"2026-01-02T03:04:05.123456Z","payload":{"a":{"ok":true,'
-        b'"text":"caf\xc3\xa9"},"z":1},'
+        b'"occurred_at":"2026-01-02T03:04:05.123456Z",'
+        b'"original_source_identifier":"architect","original_source_kind":"agent",'
+        b'"payload":{"a":{"ok":true,"text":"caf\xc3\xa9"},"z":1},'
         b'"producer_id":"22222222-2222-4222-8222-222222222222",'
         b'"producer_instance_key":"runtime-adapter-a:worker-1","profile_scope_id":'
         b'"profile-scope-1","project_id":"11111111-1111-4111-8111-111111111111",'
@@ -521,7 +578,7 @@ def test_frozen_canonical_document_vector():
 
 def test_frozen_genesis_hash_vector():
     assert hash_to_hex(compute_event_hash(_golden_event(), None)) == (
-        "8df6e3aa2176426e4204e10ca4e019462b893e8f2dc3d9543b4b603065a5dcac"
+        "83e3aa84f646d2b0c372c8351024b06f92b3f5fdd4387fecd533c168d8a762b6"
     )
 
 
@@ -529,5 +586,5 @@ def test_frozen_chained_hash_vector():
     previous = bytes.fromhex("cd" * 32)
 
     assert hash_to_hex(compute_event_hash(_golden_event(), previous)) == (
-        "154faa7fcf57d54fab043b0618df28db46b12efe8fee69e66f834c6a36a0c313"
+        "a2d9c72d240b4062390066c43baa70a14ca2ab1bd7629b37c4bca102e555b787"
     )

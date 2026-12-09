@@ -24,6 +24,7 @@ from app.models.vash_foundation import (
 
 FOUNDATION_TABLES = {
     "producer_registry",
+    "producer_instances",
     "producer_event_permissions",
     "resource_pools",
     "model_resource_pools",

@@ -33,6 +33,7 @@ from app.models.vash_foundation import (
     ModelResourcePool,
     ModelTierAssessment,
     ProducerEventPermission,
+    ProducerInstance,
     ProducerRegistry,
     ResourcePool,
     ResourceReservation,
@@ -238,6 +239,32 @@ class VashRepository:
 
     def get_producer(self, producer_id: UUID) -> ProducerRegistry | None:
         return self.db.get(ProducerRegistry, producer_id)
+
+    def add_producer_instance(
+        self, record: ProducerInstance
+    ) -> ProducerInstance:
+        return self._add(record)
+
+    def get_producer_instance(
+        self,
+        producer_id: UUID,
+        producer_instance_key: str,
+    ) -> ProducerInstance | None:
+        """Resolve an instance within its registered producer only.
+
+        Scoping the lookup by ``producer_id`` prevents a caller from selecting
+        another producer's installation merely by knowing its instance key.
+        """
+
+        return (
+            self.db.query(ProducerInstance)
+            .filter(
+                ProducerInstance.producer_id == producer_id,
+                ProducerInstance.producer_instance_key
+                == producer_instance_key,
+            )
+            .one_or_none()
+        )
 
     def add_producer_permission(
         self, record: ProducerEventPermission

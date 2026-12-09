@@ -1,12 +1,28 @@
 """Trusted Recorder validation boundary for Stage 2 Vash event submissions.
 
 The service resolves the authenticated producer against ``producer_registry``,
+resolves the submitted producer installation against ``producer_instances``,
 applies the producer's event permissions, validates project/reference
 relationships and returns a trusted envelope for later persistence.
+
+Producer identity and producer-instance identity are both server-side
+decisions.  ``ProducerContext`` is constructed by trusted backend code after the
+caller's authentication boundary has established which producer is acting; it
+is never deserialized from an event request body.  The instance lookup is scoped
+to the resolved producer, so an installation key can never select another
+producer's instance.
 
 This module deliberately does not persist events, allocate stream sequences,
 compute hashes, apply idempotency or emit notifications.  Those behaviours
 belong to the next Recorder packages.
+
+V1 limitations
+--------------
+``profile_scope_id`` is preserved from the trusted producer registry as the
+producer's assigned scope.  It is not a project/profile relationship proof, and
+this package does not enforce project-to-profile consistency.  Fencing remains
+unimplemented: events whose matching permission sets ``requires_fencing`` are
+rejected until an authoritative fencing-token mechanism exists.
 """
 
 from __future__ import annotations
@@ -51,13 +67,31 @@ class ProducerContext:
 
     This object is constructed by trusted backend code.  It must never be
     deserialized from an event request body.  For in-process Python services
-    the registered ``producer_id`` is sufficient; the optional authenticated
-    subject can be supplied when a trusted adapter has already authenticated a
-    subject and wants the Recorder to confirm the registry mapping.
+    the registered ``producer_id`` identifies the producer; the optional
+    authenticated subject can be supplied when a trusted adapter has already
+    authenticated a subject and wants the Recorder to confirm the registry
+    mapping.
+
+    ``producer_instance_key`` identifies the registered installation acting on
+    behalf of that producer.  The Recorder verifies the instance belongs to the
+    producer and is enabled.  Different installations of the same producer use
+    different instance keys, and the same installation keeps its key across
+    process restarts.
     """
 
     producer_id: UUID
+    producer_instance_key: str
     authenticated_subject: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.producer_instance_key, str)
+            or not self.producer_instance_key.strip()
+        ):
+            raise ValueError(
+                "producer_instance_key must be a non-blank registered "
+                "producer instance key"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,12 +102,25 @@ class ValidatedEvent:
     stream_id: str
     producer_id: UUID
     producer_key: str
+    producer_instance_key: str
     producer_kind: str
     profile_scope_id: str
     producer_event_permission_id: UUID
     trust_class: str
     assurance_grade: str
     requires_fencing: bool
+    fencing_token: int | None = None
+
+    @property
+    def source(self) -> str:
+        """Return the persisted ``source`` snapshot.
+
+        V1 defines this as the trusted ``producer_registry.producer_kind`` of
+        the producer resolved by the Recorder.  It is independent of the
+        producer key and of the producer-supplied original-source descriptor.
+        """
+
+        return self.producer_kind
 
     @property
     def event_type(self) -> str:
@@ -98,6 +145,22 @@ class ValidatedEvent:
     @property
     def original_source(self) -> EventOriginalSource | None:
         return self.submission.original_source
+
+    @property
+    def original_source_kind(self) -> str | None:
+        """Return the persisted original-source kind, or ``None`` if absent."""
+
+        if self.submission.original_source is None:
+            return None
+        return self.submission.original_source.kind
+
+    @property
+    def original_source_identifier(self) -> str | None:
+        """Return the persisted original-source identifier, or ``None``."""
+
+        if self.submission.original_source is None:
+            return None
+        return self.submission.original_source.identifier
 
     @property
     def payload(self) -> dict[str, Any]:
@@ -149,7 +212,21 @@ class RecorderValidationService:
         producer_context: ProducerContext,
     ) -> ValidatedEvent:
         producer = self._resolve_producer(producer_context)
+        producer_instance = self._resolve_producer_instance(
+            producer, producer_context
+        )
         permission = self._resolve_permission(producer, submission.event_type)
+
+        if permission.requires_fencing:
+            # V1 has no authoritative fencing-token resolution or validation
+            # mechanism.  Reject instead of accepting an unverified token or
+            # borrowing one from an unrelated lease/run record.
+            raise RecorderValidationError(
+                "fencing_required_unavailable",
+                "event type requires fencing, but V1 has no authoritative "
+                "fencing-token resolution mechanism",
+                field="fencing_token",
+            )
 
         if self.repository.get_project(submission.project_id) is None:
             raise RecorderValidationError(
@@ -164,6 +241,7 @@ class RecorderValidationService:
             stream_id=project_stream_id(submission.project_id),
             producer_id=producer.producer_id,
             producer_key=producer.producer_key,
+            producer_instance_key=producer_instance.producer_instance_key,
             producer_kind=producer.producer_kind,
             profile_scope_id=producer.profile_scope_id,
             producer_event_permission_id=(
@@ -172,6 +250,7 @@ class RecorderValidationService:
             trust_class=permission.trust_class,
             assurance_grade=permission.assurance_grade,
             requires_fencing=bool(permission.requires_fencing),
+            fencing_token=None,
         )
 
     def _resolve_producer(self, producer_context: ProducerContext) -> Any:
@@ -203,6 +282,44 @@ class RecorderValidationService:
             )
 
         return producer
+
+    def _resolve_producer_instance(
+        self,
+        producer: Any,
+        producer_context: ProducerContext,
+    ) -> Any:
+        producer_instance = self.repository.get_producer_instance(
+            producer.producer_id,
+            producer_context.producer_instance_key,
+        )
+        if producer_instance is None:
+            raise RecorderValidationError(
+                "producer_instance_not_found",
+                "producer instance "
+                f"{producer_context.producer_instance_key!r} is not registered "
+                f"for producer {producer.producer_id}",
+                field="producer_instance_key",
+            )
+
+        # Defence in depth: the repository scopes the lookup by producer, but a
+        # mismatched record must never be accepted if that contract changes.
+        if producer_instance.producer_id != producer.producer_id:
+            raise RecorderValidationError(
+                "producer_instance_owner_mismatch",
+                "the resolved producer instance belongs to a different "
+                "producer",
+                field="producer_instance_key",
+            )
+
+        if not producer_instance.enabled:
+            raise RecorderValidationError(
+                "producer_instance_disabled",
+                f"producer instance {producer_instance.producer_instance_id} "
+                "is disabled",
+                field="producer_instance_key",
+            )
+
+        return producer_instance
 
     def _resolve_permission(self, producer: Any, event_type: str) -> Any:
         permissions = list(

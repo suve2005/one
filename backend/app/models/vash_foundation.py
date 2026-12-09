@@ -65,6 +65,58 @@ class ProducerRegistry(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class ProducerInstance(Base):
+    """A registered installation/instance of an authenticated event producer.
+
+    The instance key is a stable identity chosen when the installation is
+    registered.  It is deliberately separate from ``ProducerRegistry`` identity
+    and is never supplied by an event submission.  Trusted server-side code
+    resolves it and the Recorder verifies that the instance belongs to the
+    authenticated producer before accepting an event.
+    """
+
+    __tablename__ = "producer_instances"
+    __table_args__ = (
+        UniqueConstraint(
+            "producer_id",
+            "producer_instance_key",
+            name="uq_vash_producer_instances_producer_key",
+        ),
+        CheckConstraint(
+            "length(btrim(producer_instance_key)) > 0",
+            name="ck_vash_producer_instances_key_not_blank",
+        ),
+        Index(
+            "ix_vash_producer_instances_producer_enabled",
+            "producer_id",
+            "enabled",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    producer_instance_id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    producer_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "vash.producer_registry.producer_id",
+            name="fk_vash_producer_instances_producer",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    producer_instance_key = Column(Text, nullable=False)
+    enabled = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 class ProducerEventPermission(Base):
     """Server-assigned provenance and assurance permissions for an event source."""
 
@@ -260,7 +312,16 @@ class EventStreamCounter(Base):
 
 
 class LedgerEvent(Base):
-    """Typed event record. Event ingestion and hash creation are Stage 2 work."""
+    """Typed event record. Event ingestion and hash creation are Stage 2 work.
+
+    ``source`` is a snapshot of the trusted producer's registered
+    ``producer_kind``; it is not derived from the producer key or from the
+    producer-supplied original-source descriptor.  ``original_source_kind`` and
+    ``original_source_identifier`` are the optional descriptive origin of the
+    reported information and are distinct from producer identity and source
+    category.  Both original-source columns are NULL when no descriptor was
+    supplied.
+    """
 
     __tablename__ = "ledger_events"
     __table_args__ = (
@@ -284,6 +345,25 @@ class LedgerEvent(Base):
         CheckConstraint(
             "jsonb_typeof(payload) = 'object'",
             name="ck_vash_ledger_events_payload_object",
+        ),
+        CheckConstraint(
+            "original_source_kind IS NULL OR original_source_kind IN ("
+            "'agent', 'runtime_adapter', 'provider_adapter', "
+            "'verification_collector', 'orchestrator', 'supervisor', "
+            "'profiler', 'human', 'system')",
+            name="ck_vash_ledger_events_original_source_kind",
+        ),
+        CheckConstraint(
+            "(original_source_kind IS NULL "
+            "AND original_source_identifier IS NULL) "
+            "OR (original_source_kind IS NOT NULL "
+            "AND original_source_identifier IS NOT NULL)",
+            name="ck_vash_ledger_events_original_source_pair",
+        ),
+        CheckConstraint(
+            "original_source_identifier IS NULL "
+            "OR char_length(original_source_identifier) BETWEEN 1 AND 255",
+            name="ck_vash_ledger_events_original_source_identifier_length",
         ),
         Index("ix_vash_ledger_events_stream_cursor", "stream_id", text("stream_seq DESC")),
         Index("ix_vash_ledger_events_request_cursor", "request_id", "stream_id", text("stream_seq DESC")),
@@ -319,6 +399,8 @@ class LedgerEvent(Base):
     event_type = Column(Text, nullable=False)
     schema_version = Column(Integer, nullable=False, server_default=text("1"))
     source = Column(Text, nullable=False)
+    original_source_kind = Column(Text, nullable=True)
+    original_source_identifier = Column(Text, nullable=True)
     trust_class = Column(Text, nullable=False)
     assurance_grade = Column(Text, nullable=False)
     requires_fencing = Column(Boolean, nullable=False, server_default=text("false"))
@@ -327,7 +409,7 @@ class LedgerEvent(Base):
     occurred_at = Column(DateTime(timezone=True), nullable=False)
     received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     profile_scope_id = Column(Text, nullable=True)
-    project_id = Column(UUID(as_uuid=True), ForeignKey("public.projects.id", ondelete="RESTRICT"), nullable=True)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="RESTRICT"), nullable=True)
     request_id = Column(UUID(as_uuid=True), ForeignKey("vash.work_requests.request_id", ondelete="RESTRICT"), nullable=True)
     work_item_id = Column(UUID(as_uuid=True), ForeignKey("vash.work_items.work_item_id", ondelete="RESTRICT"), nullable=True)
     task_revision_id = Column(UUID(as_uuid=True), ForeignKey("vash.task_revisions.task_revision_id", ondelete="RESTRICT"), nullable=True)

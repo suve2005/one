@@ -529,7 +529,7 @@ class AgentDefinition(Base):
     description = Column(Text, nullable=True)
     source_agent_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("public.agents.id", ondelete="SET NULL"),
+        ForeignKey("agents.id", ondelete="SET NULL"),
         nullable=True,
     )
     eligible_model_rules = Column(
@@ -611,7 +611,7 @@ class ModelConfiguration(Base):
     configuration_fingerprint = Column(Text, nullable=False)
     source_engine_profile_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("public.engine_profiles.id", ondelete="SET NULL"),
+        ForeignKey("engine_profiles.id", ondelete="SET NULL"),
         nullable=True,
     )
     configuration = Column(

@@ -16,13 +16,12 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.database.session import engine, get_db
-from app.main import app
 from app.models.project import GitHubConnection, Project, User
 from app.services.auth_service import AuthService
 
 
 TEST_DATABASE_NAME = "ai_engineering_workspace_api_test"
-EXPECTED_ALEMBIC_REVISION = "0009_vash_foundation"
+EXPECTED_ALEMBIC_REVISION = "0011_vash_producer_perm_checks"
 TEST_SESSION_SECRET = "wp8-postgres-integration-test-secret-minimum-32-chars"
 
 TestSessionLocal = sessionmaker(
@@ -121,6 +120,11 @@ def pg_session(pg_engine):
 @pytest.fixture
 def api_client(pg_engine):
     """Run the real FastAPI application with request-scoped PostgreSQL sessions."""
+
+    # Imported lazily so schema-only PostgreSQL tests still run when an
+    # unrelated API route cannot be imported under the installed FastAPI
+    # version.  API tests fail in the fixture, not during collection.
+    from app.main import app
 
     def override_get_db():
         session = TestSessionLocal()
