@@ -274,6 +274,7 @@ class ActionLifecycleService:
     caller must not have unrelated uncommitted work in the same session.
     """
 
+    # --- Construction ---
     def __init__(self, db: "Session") -> None:
         self.db = db
         self.repository = VashRepository(db)
@@ -283,9 +284,7 @@ class ActionLifecycleService:
     def from_session(cls, db: "Session") -> "ActionLifecycleService":
         return cls(db)
 
-    # ------------------------------------------------------------------
-    # Action creation and abandonment
-    # ------------------------------------------------------------------
+    # --- Action operations ---
     def create_action(
         self,
         producer_context: ProducerContext,
@@ -478,9 +477,7 @@ class ActionLifecycleService:
         self.db.refresh(action)
         return action
 
-    # ------------------------------------------------------------------
-    # Attempt lifecycle
-    # ------------------------------------------------------------------
+    # --- Attempt operations ---
     def request_attempt(
         self,
         producer_context: ProducerContext,
@@ -955,9 +952,7 @@ class ActionLifecycleService:
         self.db.refresh(attempt)
         return attempt
 
-    # ------------------------------------------------------------------
-    # Guards
-    # ------------------------------------------------------------------
+    # --- Transition validation and projection ---
     def _require_action_accepts_attempt(self, action: Action) -> None:
         if action.status == "abandoned":
             raise ActionLifecycleError(
@@ -1059,9 +1054,6 @@ class ActionLifecycleService:
             )
         return action, locked_attempt
 
-    # ------------------------------------------------------------------
-    # Projection and event helpers
-    # ------------------------------------------------------------------
     def _project_action(self, action: Action, attempt: ActionAttempt) -> None:
         """Set the Action summary from its latest Attempt."""
 
@@ -1072,50 +1064,6 @@ class ActionLifecycleService:
                 action.completed_at = self._now()
         else:
             action.completed_at = None
-
-    def _append_lifecycle_event(
-        self,
-        producer_context: ProducerContext,
-        *,
-        action: Action,
-        attempt: ActionAttempt | None,
-        event_type: str,
-        payload: dict[str, Any],
-        idempotency_key: str,
-        causation_event_id: UUID | None = None,
-        execution_authority: ExecutionAuthority | None = None,
-    ):
-        request = self.repository.get_work_request(action.request_id)
-        if request is None:
-            raise ActionLifecycleError(
-                "request_not_found",
-                f"work request {action.request_id} does not exist",
-                field="request_id",
-            )
-
-        submission = EventSubmission(
-            event_type=event_type,
-            schema_version=1,
-            occurred_at=self._now(),
-            project_id=request.project_id,
-            request_id=action.request_id,
-            work_item_id=action.work_item_id,
-            task_revision_id=action.task_revision_id,
-            agent_run_id=action.agent_run_id,
-            action_id=action.action_id,
-            attempt_id=(
-                None if attempt is None else attempt.action_attempt_id
-            ),
-            idempotency_key=idempotency_key,
-            causation_event_id=causation_event_id,
-            payload=payload,
-        )
-        validated = self.recorder.validate(
-            submission,
-            producer_context,
-            execution_authority=execution_authority,
-        )
-        return self.recorder.append_event_in_transaction(validated)
 
     def _require_worker_authority(
         self,
@@ -1191,9 +1139,6 @@ class ActionLifecycleService:
             ) from exc
         return authority
 
-    # ------------------------------------------------------------------
-    # Reference and argument validation
-    # ------------------------------------------------------------------
     def _require_request(self, request_id: UUID) -> "WorkRequest":
         request = self.repository.get_work_request(request_id)
         if request is None:
@@ -1388,6 +1333,51 @@ class ActionLifecycleService:
                 f"{field} must be non-negative",
                 field=field,
             )
+
+    # --- Event construction and persistence ---
+    def _append_lifecycle_event(
+        self,
+        producer_context: ProducerContext,
+        *,
+        action: Action,
+        attempt: ActionAttempt | None,
+        event_type: str,
+        payload: dict[str, Any],
+        idempotency_key: str,
+        causation_event_id: UUID | None = None,
+        execution_authority: ExecutionAuthority | None = None,
+    ):
+        request = self.repository.get_work_request(action.request_id)
+        if request is None:
+            raise ActionLifecycleError(
+                "request_not_found",
+                f"work request {action.request_id} does not exist",
+                field="request_id",
+            )
+
+        submission = EventSubmission(
+            event_type=event_type,
+            schema_version=1,
+            occurred_at=self._now(),
+            project_id=request.project_id,
+            request_id=action.request_id,
+            work_item_id=action.work_item_id,
+            task_revision_id=action.task_revision_id,
+            agent_run_id=action.agent_run_id,
+            action_id=action.action_id,
+            attempt_id=(
+                None if attempt is None else attempt.action_attempt_id
+            ),
+            idempotency_key=idempotency_key,
+            causation_event_id=causation_event_id,
+            payload=payload,
+        )
+        validated = self.recorder.validate(
+            submission,
+            producer_context,
+            execution_authority=execution_authority,
+        )
+        return self.recorder.append_event_in_transaction(validated)
 
     @staticmethod
     def _now() -> datetime:

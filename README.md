@@ -101,38 +101,11 @@ The persisted event stream is authoritative. Notifications are wake-up signals, 
 
 ## Vash Development Roadmap
 
-The following stage numbering is the project roadmap's canonical numbering.
+The canonical stage numbering, completed stages, upcoming stages and scope boundaries live in [`docs/roadmap.md`](docs/roadmap.md).
 
-| Stage | Name | Responsibility |
-|---|---|---|
-| Stage 0 | Current-state audit | Understand the existing application, database, migrations and runtime capabilities |
-| Stage 1 | Core schema integration | Integrate Vash's initial schema with existing application entities |
-| Stage 2 | Recorder | Establish the trusted event-recording foundation |
-| Stage 3 | Action/Attempt lifecycle | Track execution attempts, leases, fencing and uncertain outcomes |
-| Stage 4 | Runtime adapter | Connect supported runtime observations to the Recorder |
-| Stage 5 | Workspace evidence and verification | Capture workspace observations and bind verification to the state tested |
-| Stage 6 | Reader and evidence packets | Provide deterministic, bounded reads |
-| Stage 7 | O allocation integration | Record assignments and decisions made by the Orchestrator |
-| Stage 8 | Profiler | Derive model-performance profiles from verified evidence |
-| Stage 9 | Supervisor, quota and UI integration | Add execution monitoring, resource observations and application read integration |
-| Stage 10 | Integrity hardening | Add stronger database privileges, signed checkpoints, backup/recovery and operational safeguards |
+Stage status summary: Stage 0, Stage 1 and Stage 2 (Recorder, S2.1–S2.4) are complete. Stage 3 (Action/Attempt lifecycle, execution ownership, leases and fencing, Packages 3A and 3B) is implemented and verified together. Stage 4 (Runtime adapter) is the next major stage.
 
-### Stage 2 — Recorder progress
-
-Stage 2 is divided into four implementation substages.
-
-| Substage | Scope | Status |
-|---|---|---|
-| S2.1 | Event submission contract and producer validation | Complete |
-| S2.2 | Canonical serialization and deterministic event hashing | Complete |
-| S2.3 | Transactional persistence, sequencing, hash-chain continuation and idempotency | Complete |
-| S2.4 | Append-only protection, post-commit notifications and durable event recovery | Complete |
-
-Stage 2 establishes the reliable event-recording foundation.
-
-**Stage 3 is the next major Ledger stage.** It addresses Action/Attempt execution lifecycle and fencing. The initial database schema already contains Action and Attempt tables, but their complete lifecycle and fencing behavior belong to Stage 3.
-
-See [`docs/roadmap.md`](docs/roadmap.md) for the complete implementation sequence and [`docs/architecture/vash-ledger.md`](docs/architecture/vash-ledger.md) for the detailed Stage 2 technical reference.
+See [`docs/roadmap.md`](docs/roadmap.md) for the complete implementation sequence and the architecture references under [`docs/architecture/`](docs/architecture/).
 
 ---
 
@@ -145,9 +118,11 @@ Documentation is maintained in the repository's existing `docs/` structure.
 | [`docs/README.md`](docs/README.md) | Documentation index and navigation |
 | [`docs/roadmap.md`](docs/roadmap.md) | Canonical implementation roadmap and stage status |
 | [`docs/handoff.md`](docs/handoff.md) | Current development status, completed work, limitations and next steps |
-| [`docs/architecture/vash-ledger.md`](docs/architecture/vash-ledger.md) | Detailed Vash Ledger architecture and implementation reference |
+| [`docs/architecture/vash-ledger.md`](docs/architecture/vash-ledger.md) | Vash overview, architectural boundaries, migration sequence, source map and verification entry points |
+| [`docs/architecture/vash-recorder.md`](docs/architecture/vash-recorder.md) | Stage 2 Recorder contract (event submission, canonical hashing, persistence, notifications) |
+| [`docs/architecture/vash-lifecycle.md`](docs/architecture/vash-lifecycle.md) | Stage 3 Package A Action/Attempt lifecycle contract |
+| [`docs/architecture/vash-execution.md`](docs/architecture/vash-execution.md) | Stage 3 Package B execution ownership, leases and fencing contract |
 | [`docs/decisions/architecture-decision.md`](docs/decisions/architecture-decision.md) | Existing application technology-stack ADR |
-| [`docs/report.md`](docs/report.md) | Historical technical investigation report |
 | [`docs/archive/`](docs/archive/) | Superseded and historical documentation |
 
 ### Documentation conventions for development agents
@@ -237,8 +212,7 @@ one/
 │   ├── archive/                # Historical documentation
 │   ├── README.md               # Documentation index
 │   ├── handoff.md              # Current implementation handoff
-│   ├── roadmap.md              # Development roadmap
-│   └── report.md               # Technical investigation reports
+│   └── roadmap.md              # Development roadmap
 │
 ├── frontend/
 │   ├── src/                    # React application
@@ -613,6 +587,7 @@ The following distinctions are important when working on the current repository.
 
 - Stage 1 established the initial Vash core schema and supporting foundation.
 - Stage 2 Recorder substages S2.1–S2.4 are complete according to the current handoff.
+- Stage 3 Packages A and B (Action/Attempt lifecycle, execution ownership, leases and fencing) are implemented and verified together.
 - The Recorder validates producer submissions, allocates stream positions, persists events transactionally, and maintains the hash chain.
 - V1 uses one event stream per project. Its stream identity is `project:<project_uuid>`.
 - Persisted events are protected against row-level `UPDATE` and `DELETE`.
@@ -623,18 +598,18 @@ The following distinctions are important when working on the current repository.
 
 - A trusted production producer-instance authentication and registration boundary has not yet been implemented.
 - The internal `ProducerContext` must be constructed by trusted backend code; it must not be accepted from an event submission body.
-- Events requiring fencing are rejected because authoritative fencing-token resolution is not implemented.
+- Events whose matched permission requires fencing are accepted only when trusted backend code supplies a validated internal execution authority; submissions cannot supply fencing tokens.
 - Project-to-profile-scope consistency remains unresolved.
 - Append-only row triggers do not block `TRUNCATE`, and database owners can disable triggers. Broader privilege and tamper hardening belongs to Stage 10.
 - No public Vash event-ingestion endpoint or public Reader API is currently provided.
 
 ### Next Ledger stage
 
-The next major stage is Stage 3: Action/Attempt lifecycle and fencing.
+The next major stage is Stage 4: Runtime adapter. Stage 3 (Action/Attempt lifecycle, execution ownership, leases and fencing, Packages 3A and 3B) is implemented and verified together.
 
 Do not treat the existence of the initial `actions` and `action_attempts` tables as evidence that their complete lifecycle behavior has already been implemented.
 
-Consult the roadmap and Vash technical reference before starting Stage 3 work.
+Consult the roadmap and the Vash architecture references before starting Stage 4 work.
 
 ---
 

@@ -4,7 +4,7 @@
 **Last updated:** 2026-12-15  
 **Scope:** Current Vash/Ledger implementation status and next stage.
 
-This is the current handoff snapshot, not a chronological log of every implementation session. The detailed contracts and file map live in [`architecture/vash-ledger.md`](architecture/vash-ledger.md). The active sequence is in [`roadmap.md`](roadmap.md).
+This is the current handoff snapshot, not a chronological log of every implementation session. The detailed contracts and file map live in the architecture references under [`architecture/`](architecture/): [`architecture/vash-ledger.md`](architecture/vash-ledger.md) (overview, Stage 1 schema foundation, migration sequence, source map and verification entry points), [`architecture/vash-recorder.md`](architecture/vash-recorder.md) (Stage 2 Recorder contract), [`architecture/vash-lifecycle.md`](architecture/vash-lifecycle.md) (Stage 3 Package A Action/Attempt lifecycle) and [`architecture/vash-execution.md`](architecture/vash-execution.md) (Stage 3 Package B execution ownership, leases and fencing). The active sequence is in [`roadmap.md`](roadmap.md).
 
 ## 1. Project boundary
 
@@ -34,8 +34,10 @@ Migration `0009_vash_supporting_foundation.py` (revision `0009_vash_foundation`)
 
 The core models are in:
 
-- `backend/app/models/vash.py`
-- `backend/app/models/vash_foundation.py`
+- `backend/app/models/vash_structure.py` (core structure records: work requests, work items, task revisions and dependencies, execution cycles, agent definitions, model configurations and agent runs)
+- `backend/app/models/vash_execution.py` (execution and lease records: work item leases, execution lease domains and leases, logical Actions and physical Attempts)
+- `backend/app/models/vash.py` (compatibility facade re-exporting the model classes above)
+- `backend/app/models/vash_foundation.py` (producer, resource, stream counter, ledger event, and model assessment models)
 
 ## 4. Stage 2 — Recorder completion
 
@@ -67,7 +69,7 @@ The core models are in:
 - Accepted payload fields: `event_id`, `stream_id`, `stream_seq`.
 - `backend/app/services/vash_event_stream.py` decodes notification payloads and provides `current_position()` / `read_after()` over persisted data. Notifications remain best-effort wake-up signals; persisted events are authoritative.
 
-For full behavior, field lists, hash details, exact repository methods, tests, and limitations, read [`architecture/vash-ledger.md`](architecture/vash-ledger.md).
+For full behavior, field lists, hash details, exact repository methods, tests, and limitations, read [`architecture/vash-recorder.md`](architecture/vash-recorder.md).
 
 ## 5. Stage 3 — Action/Attempt lifecycle and execution ownership
 
@@ -105,7 +107,7 @@ Every lifecycle change commits its Action/Attempt projection and Ledger event at
 
 A crash after `requested` or `running` committed leaves that state in place; no failure is inferred and no retry is allowed until the caller resolves the Attempt. An external timeout is recorded as `outcome_unknown`, never silently as failure. Reconciliation is the only path that resolves it. Missing terminal events have no automatic reaper in this package.
 
-For the full contract, guards, concurrency model and limitations, read [`architecture/vash-ledger.md`](architecture/vash-ledger.md#5-stage-3--actionattempt-lifecycle-and-execution-ownership).
+For the full contract, guards, concurrency model and limitations, read [`architecture/vash-lifecycle.md`](architecture/vash-lifecycle.md).
 
 ### Package B — execution ownership, leases and fencing
 
@@ -119,7 +121,7 @@ For the full contract, guards, concurrency model and limitations, read [`archite
 - Lease changes and `lease.acquired`/`lease.released` events commit atomically. Renewal and expiry emit no event.
 - Migration `0013_vash_execution_leases` adds `execution_lease_domains` and `execution_leases`. The legacy `work_item_leases` table is unchanged and unused.
 
-Limitations: leases are advisory to cooperating backend code; there is no filesystem/runtime interception, background reaper, heartbeat service, Supervisor or public lease API. Expiry is evaluated lazily and never auto-fails an Action/Attempt. See [`architecture/vash-ledger.md`](architecture/vash-ledger.md#6-stage-3-package-b--execution-ownership-leases-and-fencing).
+Limitations: leases are advisory to cooperating backend code; there is no filesystem/runtime interception, background reaper, heartbeat service, Supervisor or public lease API. Expiry is evaluated lazily and never auto-fails an Action/Attempt. See [`architecture/vash-execution.md`](architecture/vash-execution.md).
 
 ## 6. Migration state
 

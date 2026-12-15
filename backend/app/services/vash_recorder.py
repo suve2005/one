@@ -301,6 +301,7 @@ def _is_idempotency_unique_violation(exc: IntegrityError) -> bool:
 class RecorderValidationService:
     """Validates event submissions for the trusted Recorder boundary."""
 
+    # --- Construction ---
     def __init__(self, repository: "VashRepository") -> None:
         self.repository = repository
 
@@ -310,6 +311,7 @@ class RecorderValidationService:
 
         return cls(VashRepository(db))
 
+    # --- Validation ---
     def validate(
         self,
         submission: EventSubmission,
@@ -417,256 +419,6 @@ class RecorderValidationService:
                 str(exc),
                 field=exc.field,
             ) from exc
-
-    def append_event(self, event: ValidatedEvent) -> LedgerEvent:
-        """Persist a validated event transactionally and return the record.
-
-        The method owns the transaction boundary: the event row and the
-        stream-counter advance are committed together, and any failure rolls
-        the whole append back.  A retry with the same idempotency identity and
-        equivalent submitted content returns the existing event without
-        allocating another sequence.  The partial unique index on
-        ``ledger_events`` remains the authoritative duplicate guard when
-        retries race.
-
-        Callers that must commit other projection changes in the same
-        transaction use :meth:`append_event_in_transaction` instead.
-        """
-
-        self._require_persistable(event)
-
-        db = self.repository.db
-        idempotency_key = event.idempotency_key
-
-        try:
-            existing = self._find_idempotent_event(event)
-            if existing is not None:
-                self._require_equivalent(existing, event)
-                return existing
-
-            record = self._insert_event(event)
-            db.commit()
-            db.refresh(record)
-            return record
-        except IntegrityError as exc:
-            # The idempotency unique index is the concurrency authority.  A
-            # concurrent duplicate may commit after our pre-check; rolling
-            # back here also discards the sequence we tentatively allocated.
-            # Only that specific violation may be recovered as a duplicate.
-            db.rollback()
-            if (
-                idempotency_key is not None
-                and _is_idempotency_unique_violation(exc)
-            ):
-                existing = self._find_idempotent_event(event)
-                if existing is not None:
-                    self._require_equivalent(existing, event)
-                    return existing
-            raise
-        except BaseException:
-            db.rollback()
-            raise
-
-    def append_event_in_transaction(self, event: ValidatedEvent) -> LedgerEvent:
-        """Persist a validated event without committing or rolling back.
-
-        The caller owns the transaction boundary so a projection update and
-        its Ledger event commit atomically.  This path deliberately does not
-        attempt duplicate recovery: recovering a unique violation would
-        require rolling back the caller's transaction, including projection
-        changes the caller may already have made.  An ``IntegrityError`` is
-        propagated and the caller must roll back.
-
-        An equivalent existing event with the same idempotency identity is
-        returned without inserting another row.
-        """
-
-        self._require_persistable(event)
-
-        existing = self._find_idempotent_event(event)
-        if existing is not None:
-            self._require_equivalent(existing, event)
-            return existing
-
-        return self._insert_event(event)
-
-    @staticmethod
-    def _require_persistable(event: ValidatedEvent) -> None:
-        if event.requires_fencing and event.fencing_token is None:
-            raise RecorderValidationError(
-                "fencing_token_required",
-                "a fencing-required event must carry an injected, validated "
-                "fencing token",
-                field="fencing_token",
-            )
-        if not event.requires_fencing and event.fencing_token is not None:
-            raise RecorderValidationError(
-                "unexpected_fencing_token",
-                "a non-fenced event must not carry a fencing token",
-                field="fencing_token",
-            )
-
-    def _insert_event(self, event: ValidatedEvent) -> LedgerEvent:
-        """Allocate sequence/hash and insert the event on the caller's session.
-
-        The caller is responsible for the transaction boundary.  Sequence
-        allocation is serialised by the stream-counter row lock.
-        """
-
-        # First creation is race-safe; the row lock below serialises
-        # allocation within this stream only.
-        self.repository.ensure_stream_counter(event.stream_id)
-        counter = self.repository.lock_stream_counter(event.stream_id)
-        if counter is None:
-            raise RuntimeError(
-                f"stream counter {event.stream_id!r} disappeared after "
-                "initialisation"
-            )
-
-        stream_seq = counter.last_committed_sequence + 1
-        previous_event_hash = counter.last_event_hash
-        event_hash = compute_event_hash(
-            self._canonical_event(event, stream_seq),
-            previous_event_hash,
-        )
-
-        record = LedgerEvent(
-            stream_id=event.stream_id,
-            stream_seq=stream_seq,
-            producer_instance_key=event.producer_instance_key,
-            producer_id=event.producer_id,
-            event_type=event.event_type,
-            schema_version=event.schema_version,
-            source=event.source,
-            original_source_kind=event.original_source_kind,
-            original_source_identifier=(
-                event.original_source_identifier
-            ),
-            trust_class=event.trust_class,
-            assurance_grade=event.assurance_grade,
-            requires_fencing=event.requires_fencing,
-            previous_event_hash=previous_event_hash,
-            event_hash=event_hash,
-            occurred_at=event.occurred_at,
-            profile_scope_id=event.profile_scope_id,
-            project_id=event.project_id,
-            request_id=event.submission.request_id,
-            work_item_id=event.submission.work_item_id,
-            task_revision_id=event.submission.task_revision_id,
-            cycle_id=event.submission.cycle_id,
-            agent_run_id=event.submission.agent_run_id,
-            agent_definition_id=(
-                event.submission.agent_definition_id
-            ),
-            model_configuration_id=(
-                event.submission.model_configuration_id
-            ),
-            model_segment_id=event.submission.model_segment_id,
-            resource_pool_id=event.submission.resource_pool_id,
-            action_id=event.submission.action_id,
-            attempt_id=event.submission.attempt_id,
-            fencing_token=event.fencing_token,
-            idempotency_key=event.idempotency_key,
-            correlation_id=event.submission.correlation_id,
-            causation_event_id=event.submission.causation_event_id,
-            payload=event.payload,
-        )
-        self.repository.add_event(record)
-        self.repository.advance_stream_counter(
-            counter,
-            stream_seq,
-            event_hash,
-        )
-        return record
-
-    def _find_idempotent_event(
-        self, event: ValidatedEvent
-    ) -> LedgerEvent | None:
-        idempotency_key = event.idempotency_key
-        if idempotency_key is None:
-            return None
-        return self.repository.find_event_by_idempotency(
-            event.stream_id,
-            event.producer_id,
-            event.producer_instance_key,
-            idempotency_key,
-        )
-
-    def _require_equivalent(
-        self, existing: LedgerEvent, event: ValidatedEvent
-    ) -> None:
-        if not self._content_matches(existing, event):
-            raise RecorderIdempotencyConflictError(
-                stream_id=event.stream_id,
-                idempotency_key=event.idempotency_key or "",
-                existing_event_id=existing.event_id,
-            )
-
-    @staticmethod
-    def _content_matches(
-        existing: LedgerEvent, event: ValidatedEvent
-    ) -> bool:
-        submission = event.submission
-        for field_name in _SUBMISSION_CONTENT_FIELDS:
-            if field_name == "occurred_at":
-                submission_value = canonical_timestamp(
-                    submission.occurred_at
-                )
-                existing_value = canonical_timestamp(existing.occurred_at)
-            elif field_name == "original_source_kind":
-                submission_value = event.original_source_kind
-                existing_value = existing.original_source_kind
-            elif field_name == "original_source_identifier":
-                submission_value = event.original_source_identifier
-                existing_value = existing.original_source_identifier
-            else:
-                submission_value = getattr(submission, field_name)
-                existing_value = getattr(existing, field_name)
-            if submission_value != existing_value:
-                return False
-
-        return canonicalize_json(existing.payload) == canonicalize_json(
-            submission.payload
-        )
-
-    @staticmethod
-    def _canonical_event(
-        event: ValidatedEvent, stream_seq: int
-    ) -> CanonicalLedgerEvent:
-        submission = event.submission
-        return CanonicalLedgerEvent(
-            stream_id=event.stream_id,
-            stream_seq=stream_seq,
-            producer_id=event.producer_id,
-            producer_instance_key=event.producer_instance_key,
-            event_type=submission.event_type,
-            schema_version=submission.schema_version,
-            source=event.source,
-            original_source_kind=event.original_source_kind,
-            original_source_identifier=event.original_source_identifier,
-            trust_class=event.trust_class,
-            assurance_grade=event.assurance_grade,
-            requires_fencing=event.requires_fencing,
-            occurred_at=submission.occurred_at,
-            profile_scope_id=event.profile_scope_id,
-            project_id=submission.project_id,
-            request_id=submission.request_id,
-            work_item_id=submission.work_item_id,
-            task_revision_id=submission.task_revision_id,
-            cycle_id=submission.cycle_id,
-            agent_run_id=submission.agent_run_id,
-            agent_definition_id=submission.agent_definition_id,
-            model_configuration_id=submission.model_configuration_id,
-            model_segment_id=submission.model_segment_id,
-            resource_pool_id=submission.resource_pool_id,
-            action_id=submission.action_id,
-            attempt_id=submission.attempt_id,
-            fencing_token=event.fencing_token,
-            idempotency_key=submission.idempotency_key,
-            correlation_id=submission.correlation_id,
-            causation_event_id=submission.causation_event_id,
-            payload=submission.payload,
-        )
 
     def _resolve_producer(self, producer_context: ProducerContext) -> Any:
         producer = self.repository.get_producer(producer_context.producer_id)
@@ -1259,4 +1011,255 @@ class RecorderValidationService:
             "invalid_reference",
             f"{field} {identifier} {detail}",
             field=field,
+        )
+
+    @staticmethod
+    def _require_persistable(event: ValidatedEvent) -> None:
+        if event.requires_fencing and event.fencing_token is None:
+            raise RecorderValidationError(
+                "fencing_token_required",
+                "a fencing-required event must carry an injected, validated "
+                "fencing token",
+                field="fencing_token",
+            )
+        if not event.requires_fencing and event.fencing_token is not None:
+            raise RecorderValidationError(
+                "unexpected_fencing_token",
+                "a non-fenced event must not carry a fencing token",
+                field="fencing_token",
+            )
+
+    # --- Persistence ---
+    def append_event(self, event: ValidatedEvent) -> LedgerEvent:
+        """Persist a validated event transactionally and return the record.
+
+        The method owns the transaction boundary: the event row and the
+        stream-counter advance are committed together, and any failure rolls
+        the whole append back.  A retry with the same idempotency identity and
+        equivalent submitted content returns the existing event without
+        allocating another sequence.  The partial unique index on
+        ``ledger_events`` remains the authoritative duplicate guard when
+        retries race.
+
+        Callers that must commit other projection changes in the same
+        transaction use :meth:`append_event_in_transaction` instead.
+        """
+
+        self._require_persistable(event)
+
+        db = self.repository.db
+        idempotency_key = event.idempotency_key
+
+        try:
+            existing = self._find_idempotent_event(event)
+            if existing is not None:
+                self._require_equivalent(existing, event)
+                return existing
+
+            record = self._insert_event(event)
+            db.commit()
+            db.refresh(record)
+            return record
+        except IntegrityError as exc:
+            # The idempotency unique index is the concurrency authority.  A
+            # concurrent duplicate may commit after our pre-check; rolling
+            # back here also discards the sequence we tentatively allocated.
+            # Only that specific violation may be recovered as a duplicate.
+            db.rollback()
+            if (
+                idempotency_key is not None
+                and _is_idempotency_unique_violation(exc)
+            ):
+                existing = self._find_idempotent_event(event)
+                if existing is not None:
+                    self._require_equivalent(existing, event)
+                    return existing
+            raise
+        except BaseException:
+            db.rollback()
+            raise
+
+    def append_event_in_transaction(self, event: ValidatedEvent) -> LedgerEvent:
+        """Persist a validated event without committing or rolling back.
+
+        The caller owns the transaction boundary so a projection update and
+        its Ledger event commit atomically.  This path deliberately does not
+        attempt duplicate recovery: recovering a unique violation would
+        require rolling back the caller's transaction, including projection
+        changes the caller may already have made.  An ``IntegrityError`` is
+        propagated and the caller must roll back.
+
+        An equivalent existing event with the same idempotency identity is
+        returned without inserting another row.
+        """
+
+        self._require_persistable(event)
+
+        existing = self._find_idempotent_event(event)
+        if existing is not None:
+            self._require_equivalent(existing, event)
+            return existing
+
+        return self._insert_event(event)
+
+    def _insert_event(self, event: ValidatedEvent) -> LedgerEvent:
+        """Allocate sequence/hash and insert the event on the caller's session.
+
+        The caller is responsible for the transaction boundary.  Sequence
+        allocation is serialised by the stream-counter row lock.
+        """
+
+        # First creation is race-safe; the row lock below serialises
+        # allocation within this stream only.
+        self.repository.ensure_stream_counter(event.stream_id)
+        counter = self.repository.lock_stream_counter(event.stream_id)
+        if counter is None:
+            raise RuntimeError(
+                f"stream counter {event.stream_id!r} disappeared after "
+                "initialisation"
+            )
+
+        stream_seq = counter.last_committed_sequence + 1
+        previous_event_hash = counter.last_event_hash
+        event_hash = compute_event_hash(
+            self._canonical_event(event, stream_seq),
+            previous_event_hash,
+        )
+
+        record = LedgerEvent(
+            stream_id=event.stream_id,
+            stream_seq=stream_seq,
+            producer_instance_key=event.producer_instance_key,
+            producer_id=event.producer_id,
+            event_type=event.event_type,
+            schema_version=event.schema_version,
+            source=event.source,
+            original_source_kind=event.original_source_kind,
+            original_source_identifier=(
+                event.original_source_identifier
+            ),
+            trust_class=event.trust_class,
+            assurance_grade=event.assurance_grade,
+            requires_fencing=event.requires_fencing,
+            previous_event_hash=previous_event_hash,
+            event_hash=event_hash,
+            occurred_at=event.occurred_at,
+            profile_scope_id=event.profile_scope_id,
+            project_id=event.project_id,
+            request_id=event.submission.request_id,
+            work_item_id=event.submission.work_item_id,
+            task_revision_id=event.submission.task_revision_id,
+            cycle_id=event.submission.cycle_id,
+            agent_run_id=event.submission.agent_run_id,
+            agent_definition_id=(
+                event.submission.agent_definition_id
+            ),
+            model_configuration_id=(
+                event.submission.model_configuration_id
+            ),
+            model_segment_id=event.submission.model_segment_id,
+            resource_pool_id=event.submission.resource_pool_id,
+            action_id=event.submission.action_id,
+            attempt_id=event.submission.attempt_id,
+            fencing_token=event.fencing_token,
+            idempotency_key=event.idempotency_key,
+            correlation_id=event.submission.correlation_id,
+            causation_event_id=event.submission.causation_event_id,
+            payload=event.payload,
+        )
+        self.repository.add_event(record)
+        self.repository.advance_stream_counter(
+            counter,
+            stream_seq,
+            event_hash,
+        )
+        return record
+
+    def _find_idempotent_event(
+        self, event: ValidatedEvent
+    ) -> LedgerEvent | None:
+        idempotency_key = event.idempotency_key
+        if idempotency_key is None:
+            return None
+        return self.repository.find_event_by_idempotency(
+            event.stream_id,
+            event.producer_id,
+            event.producer_instance_key,
+            idempotency_key,
+        )
+
+    def _require_equivalent(
+        self, existing: LedgerEvent, event: ValidatedEvent
+    ) -> None:
+        if not self._content_matches(existing, event):
+            raise RecorderIdempotencyConflictError(
+                stream_id=event.stream_id,
+                idempotency_key=event.idempotency_key or "",
+                existing_event_id=existing.event_id,
+            )
+
+    @staticmethod
+    def _content_matches(
+        existing: LedgerEvent, event: ValidatedEvent
+    ) -> bool:
+        submission = event.submission
+        for field_name in _SUBMISSION_CONTENT_FIELDS:
+            if field_name == "occurred_at":
+                submission_value = canonical_timestamp(
+                    submission.occurred_at
+                )
+                existing_value = canonical_timestamp(existing.occurred_at)
+            elif field_name == "original_source_kind":
+                submission_value = event.original_source_kind
+                existing_value = existing.original_source_kind
+            elif field_name == "original_source_identifier":
+                submission_value = event.original_source_identifier
+                existing_value = existing.original_source_identifier
+            else:
+                submission_value = getattr(submission, field_name)
+                existing_value = getattr(existing, field_name)
+            if submission_value != existing_value:
+                return False
+
+        return canonicalize_json(existing.payload) == canonicalize_json(
+            submission.payload
+        )
+
+    @staticmethod
+    def _canonical_event(
+        event: ValidatedEvent, stream_seq: int
+    ) -> CanonicalLedgerEvent:
+        submission = event.submission
+        return CanonicalLedgerEvent(
+            stream_id=event.stream_id,
+            stream_seq=stream_seq,
+            producer_id=event.producer_id,
+            producer_instance_key=event.producer_instance_key,
+            event_type=submission.event_type,
+            schema_version=submission.schema_version,
+            source=event.source,
+            original_source_kind=event.original_source_kind,
+            original_source_identifier=event.original_source_identifier,
+            trust_class=event.trust_class,
+            assurance_grade=event.assurance_grade,
+            requires_fencing=event.requires_fencing,
+            occurred_at=submission.occurred_at,
+            profile_scope_id=event.profile_scope_id,
+            project_id=submission.project_id,
+            request_id=submission.request_id,
+            work_item_id=submission.work_item_id,
+            task_revision_id=submission.task_revision_id,
+            cycle_id=submission.cycle_id,
+            agent_run_id=submission.agent_run_id,
+            agent_definition_id=submission.agent_definition_id,
+            model_configuration_id=submission.model_configuration_id,
+            model_segment_id=submission.model_segment_id,
+            resource_pool_id=submission.resource_pool_id,
+            action_id=submission.action_id,
+            attempt_id=submission.attempt_id,
+            fencing_token=event.fencing_token,
+            idempotency_key=submission.idempotency_key,
+            correlation_id=submission.correlation_id,
+            causation_event_id=submission.causation_event_id,
+            payload=submission.payload,
         )

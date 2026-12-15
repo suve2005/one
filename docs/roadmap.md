@@ -21,7 +21,7 @@ The goal is to build Vash's execution history and evidence infrastructure inside
 |---|---|---|---|
 | 0 | Current-state and capability audit | Inspect the repository, database, migrations, application models, and runtime capabilities. Establish the verified baseline and compatibility gaps. | Completed as the initial baseline |
 | 1 | Core schema integration | Map Vash entities to the existing application and add the initial work/execution and supporting database structures without duplicating application identities. | Implemented (`0008_vash_core`, `0009_vash_foundation`) |
-| 2 | Recorder and durable event contract | Validate producer submissions, canonicalize and hash events, persist them transactionally with idempotency and per-stream order, protect persisted events, and provide notification/replay primitives. | S2.1–S2.4 implemented; see [`architecture/vash-ledger.md`](architecture/vash-ledger.md) |
+| 2 | Recorder and durable event contract | Validate producer submissions, canonicalize and hash events, persist them transactionally with idempotency and per-stream order, protect persisted events, and provide notification/replay primitives. | S2.1–S2.4 implemented; see [`architecture/vash-recorder.md`](architecture/vash-recorder.md) |
 | 3 | Action/Attempt lifecycle | Implement logical Action and physical Attempt lifecycles, execution ownership/leases, fencing, retries, and recovery when an external operation's outcome is uncertain. | Packages A and B implemented and verified together; runtime adapter and remaining recovery work are later |
 | 4 | Runtime adapter | Connect verified OpenCode/runtime events to the trusted Recorder without assuming telemetry the runtime does not expose. | Later |
 | 5 | Workspace evidence and verification | Record compact workspace/file-change observations and snapshots, and bind verification results to the exact state tested. | Later |
@@ -40,14 +40,14 @@ The goal is to build Vash's execution history and evidence infrastructure inside
 | S2.3 | Transactional persistence, sequence allocation, hash-chain continuation, and idempotency | Implemented |
 | S2.4 | Append-only row protection, post-commit PostgreSQL notifications, and persisted forward replay | Implemented |
 
-S2.4's accepted notification contract is channel `vash_ledger_events` with JSON fields `event_id`, `stream_id`, and `stream_seq`. Notifications are wake-up signals; replay from the persisted event stream is authoritative. See the Stage 2 architecture reference for the full contract and limitations.
+S2.4's accepted notification contract is channel `vash_ledger_events` with JSON fields `event_id`, `stream_id`, and `stream_seq`. Notifications are wake-up signals; replay from the persisted event stream is authoritative. See [`architecture/vash-recorder.md`](architecture/vash-recorder.md) for the full contract and limitations.
 
 ### 2.2 Stage 3 sub-stages
 
 | Sub-stage | Responsibility | Status |
 |---|---|---|
-| 3A | Internal Action/Attempt lifecycle, guarded transitions, atomic Ledger events, unknown-outcome reconciliation and explicit abandonment | Implemented (see [`architecture/vash-ledger.md`](architecture/vash-ledger.md)) |
-| 3B | Execution ownership, leases, fencing and stale-worker protection | Implemented and verified together with 3A (see [`architecture/vash-ledger.md`](architecture/vash-ledger.md)) |
+| 3A | Internal Action/Attempt lifecycle, guarded transitions, atomic Ledger events, unknown-outcome reconciliation and explicit abandonment | Implemented (see [`architecture/vash-lifecycle.md`](architecture/vash-lifecycle.md)) |
+| 3B | Execution ownership, leases, fencing and stale-worker protection | Implemented and verified together with 3A (see [`architecture/vash-execution.md`](architecture/vash-execution.md)) |
 
 Stage 3 is marked complete only because Packages 3A and 3B were verified together (lifecycle tests plus the execution-lease suite). Neither package implements automatic retries, backoff scheduling, runtime adapters, filesystem interception, public APIs, a Supervisor/reaper or O allocation integration. Recovery of orphaned executions is an explicit caller decision; automated recovery remains later work.
 
