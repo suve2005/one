@@ -21,7 +21,7 @@ from app.services.auth_service import AuthService
 
 
 TEST_DATABASE_NAME = "ai_engineering_workspace_api_test"
-EXPECTED_ALEMBIC_REVISION = "0012_vash_event_hardening"
+EXPECTED_ALEMBIC_REVISION = "0013_vash_execution_leases"
 TEST_SESSION_SECRET = "wp8-postgres-integration-test-secret-minimum-32-chars"
 
 TestSessionLocal = sessionmaker(
@@ -45,7 +45,9 @@ TRUNCATE TABLE
     public.skills,
     public.unresolved_dependencies,
     public.users,
-    public.library_sync
+    public.library_sync,
+    vash.execution_leases,
+    vash.execution_lease_domains
 CASCADE
 """
 

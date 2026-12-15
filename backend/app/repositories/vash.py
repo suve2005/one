@@ -9,9 +9,11 @@ hashes themselves.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TypeVar
 from uuid import UUID
 
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.orm import Session
 
@@ -22,6 +24,8 @@ from app.models.vash import (
     AgentDefinition,
     AgentRun,
     ExecutionCycle,
+    ExecutionLease,
+    ExecutionLeaseDomain,
     ModelConfiguration,
     ModelSegment,
     TaskDependency,
@@ -171,13 +175,29 @@ class VashRepository:
             .one_or_none()
         )
 
-    # Execution records. Lifecycle transitions and lease/fencing policy are
-    # deliberately left to Stage 3 and the owners' approved specifications.
+    # Execution records. Lease/fencing policy lives in the Stage 3B lease
+    # service; these helpers provide the row locks and counters it needs.
     def add_agent_run(self, record: AgentRun) -> AgentRun:
         return self._add(record)
 
     def get_agent_run(self, agent_run_id: UUID) -> AgentRun | None:
         return self.db.get(AgentRun, agent_run_id)
+
+    def lock_agent_run(self, agent_run_id: UUID) -> AgentRun | None:
+        """Return the Agent Run while holding its row lock.
+
+        Acquisition, renewal, release and authority validation all lock the
+        run before its lease.  Consistent ordering keeps the snapshot fields on
+        the run from racing with the authoritative lease row.
+        """
+
+        return (
+            self.db.query(AgentRun)
+            .filter(AgentRun.agent_run_id == agent_run_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
 
     def list_agent_runs(self, work_item_id: UUID) -> list[AgentRun]:
         return (
@@ -207,6 +227,41 @@ class VashRepository:
     def get_action(self, action_id: UUID) -> Action | None:
         return self.db.get(Action, action_id)
 
+    def find_action_by_logical_key(
+        self, request_id: UUID, logical_key: str
+    ) -> Action | None:
+        """Resolve the logical action identity within one request.
+
+        ``(request_id, logical_key)`` is the database uniqueness scope for
+        logical Actions.  Duplicate creation uses this lookup before inserting
+        and again after a concurrent unique violation.
+        """
+
+        return (
+            self.db.query(Action)
+            .filter(
+                Action.request_id == request_id,
+                Action.logical_key == logical_key,
+            )
+            .one_or_none()
+        )
+
+    def lock_action(self, action_id: UUID) -> Action | None:
+        """Return the action while holding its row lock.
+
+        The Action row is the serialisation point for attempt allocation and
+        lifecycle transitions.  Callers must lock it before reading or changing
+        attempt state so concurrent transitions observe committed state.
+        """
+
+        return (
+            self.db.query(Action)
+            .filter(Action.action_id == action_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+
     def add_action_attempt(self, record: ActionAttempt) -> ActionAttempt:
         return self._add(record)
 
@@ -214,6 +269,162 @@ class VashRepository:
         self, action_attempt_id: UUID
     ) -> ActionAttempt | None:
         return self.db.get(ActionAttempt, action_attempt_id)
+
+    def lock_action_attempt(
+        self, action_attempt_id: UUID
+    ) -> ActionAttempt | None:
+        """Return the attempt while holding its row lock."""
+
+        return (
+            self.db.query(ActionAttempt)
+            .filter(ActionAttempt.action_attempt_id == action_attempt_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+
+    def list_action_attempts(self, action_id: UUID) -> list[ActionAttempt]:
+        return (
+            self.db.query(ActionAttempt)
+            .filter(ActionAttempt.action_id == action_id)
+            .order_by(ActionAttempt.attempt_number)
+            .all()
+        )
+
+    def get_latest_action_attempt(
+        self, action_id: UUID
+    ) -> ActionAttempt | None:
+        return (
+            self.db.query(ActionAttempt)
+            .filter(ActionAttempt.action_id == action_id)
+            .order_by(ActionAttempt.attempt_number.desc())
+            .first()
+        )
+
+    # Execution leases. The lease service owns the transaction and policy;
+    # these helpers only lock, read and persist rows.
+    def database_now(self) -> "datetime":
+        """Return PostgreSQL's clock for expiry decisions."""
+
+        return self.db.execute(select(func.now())).scalar_one()
+
+    def ensure_lease_domain(self, workspace_key: str) -> None:
+        """Create the workspace fencing counter at zero if absent.
+
+        ``ON CONFLICT DO NOTHING`` makes first creation race-safe; the caller
+        still needs :meth:`lock_lease_domain` before allocating a token.
+        """
+
+        statement = (
+            postgresql_insert(ExecutionLeaseDomain)
+            .values(workspace_key=workspace_key, last_fencing_token=0)
+            .on_conflict_do_nothing(
+                index_elements=[ExecutionLeaseDomain.workspace_key]
+            )
+        )
+        self.db.execute(statement)
+
+    def lock_lease_domain(
+        self, workspace_key: str
+    ) -> ExecutionLeaseDomain | None:
+        """Return the workspace counter while holding its row lock."""
+
+        return (
+            self.db.query(ExecutionLeaseDomain)
+            .filter(ExecutionLeaseDomain.workspace_key == workspace_key)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+
+    def add_execution_lease(self, record: ExecutionLease) -> ExecutionLease:
+        return self._add(record)
+
+    def get_execution_lease(
+        self, lease_id: UUID
+    ) -> ExecutionLease | None:
+        return self.db.get(ExecutionLease, lease_id)
+
+    def lock_execution_lease(
+        self, lease_id: UUID
+    ) -> ExecutionLease | None:
+        """Return the lease while holding its row lock."""
+
+        return (
+            self.db.query(ExecutionLease)
+            .filter(ExecutionLease.lease_id == lease_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+
+    def lock_valid_execution_lease(
+        self, lease_id: UUID
+    ) -> ExecutionLease | None:
+        """Lock a lease only if it is active and unexpired by database time."""
+
+        return (
+            self.db.query(ExecutionLease)
+            .filter(
+                ExecutionLease.lease_id == lease_id,
+                ExecutionLease.status == "active",
+                ExecutionLease.expires_at > func.now(),
+            )
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+
+    def find_active_execution_lease_for_run(
+        self, agent_run_id: UUID
+    ) -> ExecutionLease | None:
+        """Return the run's active lease row, including an expired one.
+
+        The caller holds the Agent Run row lock and decides whether the row is
+        still valid using database time.
+        """
+
+        return (
+            self.db.query(ExecutionLease)
+            .filter(
+                ExecutionLease.agent_run_id == agent_run_id,
+                ExecutionLease.status == "active",
+            )
+            .populate_existing()
+            .one_or_none()
+        )
+
+    def list_unexpired_execution_leases(
+        self, workspace_key: str
+    ) -> list[ExecutionLease]:
+        """Return active leases in a workspace that have not expired."""
+
+        return (
+            self.db.query(ExecutionLease)
+            .filter(
+                ExecutionLease.workspace_key == workspace_key,
+                ExecutionLease.status == "active",
+                ExecutionLease.expires_at > func.now(),
+            )
+            .order_by(ExecutionLease.fencing_token)
+            .all()
+        )
+
+    def list_expired_active_execution_leases(
+        self, workspace_key: str
+    ) -> list[ExecutionLease]:
+        """Return active rows whose expiry has passed, for lazy supersession."""
+
+        return (
+            self.db.query(ExecutionLease)
+            .filter(
+                ExecutionLease.workspace_key == workspace_key,
+                ExecutionLease.status == "active",
+                ExecutionLease.expires_at <= func.now(),
+            )
+            .order_by(ExecutionLease.fencing_token)
+            .all()
+        )
 
     # Resource and producer records. No forecasting or trust assignment here.
     def add_resource_pool(self, record: ResourcePool) -> ResourcePool:

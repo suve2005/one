@@ -574,7 +574,7 @@ def test_most_specific_permission_wins(
     assert validated.assurance_grade == "claimed"
 
 
-def test_required_fencing_event_is_rejected_until_fencing_exists(
+def test_required_fencing_event_is_rejected_without_internal_authority(
     service, project, producer, permission
 ):
     permission.requires_fencing = True
@@ -582,7 +582,7 @@ def test_required_fencing_event_is_rejected_until_fencing_exists(
     with pytest.raises(RecorderValidationError) as exc_info:
         service.validate(_submission(project), _context(producer))
 
-    _assert_code(exc_info, "fencing_required_unavailable")
+    _assert_code(exc_info, "fencing_authority_required")
     assert exc_info.value.field == "fencing_token"
 
 

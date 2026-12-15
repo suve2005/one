@@ -957,7 +957,11 @@ class ModelSegment(Base):
 
 
 class WorkItemLease(Base):
-    """Lease data for a work item; lease algorithms are out of scope."""
+    """Legacy one-row-per-work-item lease placeholder.
+
+    Stage 3B's execution leases live in :class:`ExecutionLease`; this table
+    keeps its Stage 1 shape and is not used by the lease service.
+    """
 
     __tablename__ = "work_item_leases"
     __table_args__ = (
@@ -993,6 +997,147 @@ class WorkItemLease(Base):
         server_default=text("0"),
     )
     lease_expires_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class ExecutionLeaseDomain(Base):
+    """Monotonic fencing-token counter for one workspace.
+
+    One row per normalized workspace.  Acquisition locks the row before
+    allocating a token, which serialises competing acquisitions inside that
+    workspace without a global lock across unrelated workspaces.
+    """
+
+    __tablename__ = "execution_lease_domains"
+    __table_args__ = (
+        CheckConstraint(
+            "last_fencing_token >= 0",
+            name="ck_vash_execution_lease_domains_token",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    workspace_key = Column(Text, primary_key=True)
+    last_fencing_token = Column(
+        BigInteger,
+        nullable=False,
+        server_default=text("0"),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class ExecutionLease(Base):
+    """Temporary execution authority granted to one Agent Run.
+
+    A lease records which run may perform work in which workspace and write
+    scope.  ``status = 'active'`` plus ``expires_at > now()`` is the only
+    condition that authorizes writes.  Released and expired rows are kept as
+    history; a takeover inserts a new row with a higher fencing token.
+    """
+
+    __tablename__ = "execution_leases"
+    __table_args__ = (
+        CheckConstraint(
+            "lease_mode IN ('write', 'read', 'verification')",
+            name="ck_vash_execution_leases_mode",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'released')",
+            name="ck_vash_execution_leases_status",
+        ),
+        CheckConstraint(
+            "fencing_token >= 0",
+            name="ck_vash_execution_leases_fencing_token",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(write_scope) = 'object'",
+            name="ck_vash_execution_leases_write_scope_object",
+        ),
+        Index(
+            "ix_vash_execution_leases_workspace_status",
+            "workspace_key",
+            "status",
+        ),
+        Index(
+            "ix_vash_execution_leases_request",
+            "request_id",
+        ),
+        Index(
+            "uq_vash_execution_leases_active_agent_run",
+            "agent_run_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+        {"schema": SCHEMA},
+    )
+
+    lease_id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    workspace_key = Column(
+        Text,
+        ForeignKey(
+            "vash.execution_lease_domains.workspace_key",
+            name="fk_vash_execution_leases_domain",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    agent_run_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "vash.agent_runs.agent_run_id",
+            name="fk_vash_execution_leases_agent_run",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    work_item_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "vash.work_items.work_item_id",
+            name="fk_vash_execution_leases_work_item",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    request_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "vash.work_requests.request_id",
+            name="fk_vash_execution_leases_request",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    lease_mode = Column(Text, nullable=False)
+    write_scope = Column(
+        JSONB,
+        nullable=False,
+        server_default=JSON_OBJECT_DEFAULT,
+    )
+    fencing_token = Column(BigInteger, nullable=False)
+    status = Column(Text, nullable=False, server_default=text("'active'"))
+    acquired_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    released_at = Column(DateTime(timezone=True), nullable=True)
+    release_reason = Column(Text, nullable=True)
     updated_at = Column(
         DateTime(timezone=True),
         nullable=False,

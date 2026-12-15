@@ -45,6 +45,8 @@ EXPECTED_TABLES = {
     "event_stream_counters",
     "ledger_events",
     "model_tier_assessments",
+    "execution_lease_domains",
+    "execution_leases",
 }
 
 
@@ -147,6 +149,9 @@ def test_vash_schema_contains_all_stage_1a_tables_and_indexes(pg_engine):
         "ix_vash_action_attempts_status_created",
         "ix_vash_action_attempts_provider_request",
         "uq_vash_model_segments_agent_run_segment",
+        "ix_vash_execution_leases_workspace_status",
+        "ix_vash_execution_leases_request",
+        "uq_vash_execution_leases_active_agent_run",
     }
     assert expected_indexes <= vash_indexes
 

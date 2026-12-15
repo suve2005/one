@@ -22,7 +22,7 @@ The goal is to build Vash's execution history and evidence infrastructure inside
 | 0 | Current-state and capability audit | Inspect the repository, database, migrations, application models, and runtime capabilities. Establish the verified baseline and compatibility gaps. | Completed as the initial baseline |
 | 1 | Core schema integration | Map Vash entities to the existing application and add the initial work/execution and supporting database structures without duplicating application identities. | Implemented (`0008_vash_core`, `0009_vash_foundation`) |
 | 2 | Recorder and durable event contract | Validate producer submissions, canonicalize and hash events, persist them transactionally with idempotency and per-stream order, protect persisted events, and provide notification/replay primitives. | S2.1–S2.4 implemented; see [`architecture/vash-ledger.md`](architecture/vash-ledger.md) |
-| 3 | Action/Attempt lifecycle | Implement logical Action and physical Attempt lifecycles, execution ownership/leases, fencing, retries, and recovery when an external operation's outcome is uncertain. | Next |
+| 3 | Action/Attempt lifecycle | Implement logical Action and physical Attempt lifecycles, execution ownership/leases, fencing, retries, and recovery when an external operation's outcome is uncertain. | Packages A and B implemented and verified together; runtime adapter and remaining recovery work are later |
 | 4 | Runtime adapter | Connect verified OpenCode/runtime events to the trusted Recorder without assuming telemetry the runtime does not expose. | Later |
 | 5 | Workspace evidence and verification | Record compact workspace/file-change observations and snapshots, and bind verification results to the exact state tested. | Later |
 | 6 | Reader and evidence packets | Build deterministic, bounded reads and reproducible evidence packets for O and application consumers. | Later |
@@ -42,11 +42,20 @@ The goal is to build Vash's execution history and evidence infrastructure inside
 
 S2.4's accepted notification contract is channel `vash_ledger_events` with JSON fields `event_id`, `stream_id`, and `stream_seq`. Notifications are wake-up signals; replay from the persisted event stream is authoritative. See the Stage 2 architecture reference for the full contract and limitations.
 
+### 2.2 Stage 3 sub-stages
+
+| Sub-stage | Responsibility | Status |
+|---|---|---|
+| 3A | Internal Action/Attempt lifecycle, guarded transitions, atomic Ledger events, unknown-outcome reconciliation and explicit abandonment | Implemented (see [`architecture/vash-ledger.md`](architecture/vash-ledger.md)) |
+| 3B | Execution ownership, leases, fencing and stale-worker protection | Implemented and verified together with 3A (see [`architecture/vash-ledger.md`](architecture/vash-ledger.md)) |
+
+Stage 3 is marked complete only because Packages 3A and 3B were verified together (lifecycle tests plus the execution-lease suite). Neither package implements automatic retries, backoff scheduling, runtime adapters, filesystem interception, public APIs, a Supervisor/reaper or O allocation integration. Recovery of orphaned executions is an explicit caller decision; automated recovery remains later work.
+
 ## 3. Current implementation boundaries
 
-The Stage 2 Recorder is an internal trusted service, not a public ingestion API. A production authentication/registration boundary for constructing `ProducerContext` is still missing. Fencing is intentionally unavailable: submissions whose matched permission requires fencing are rejected. These are known prerequisites/limitations, not permission to invent a substitute implementation.
+The Stage 2 Recorder is an internal trusted service, not a public ingestion API. A production authentication/registration boundary for constructing `ProducerContext` is still missing. Fencing is implemented for fenced event types through an internal `ExecutionAuthority`; submissions still cannot supply tokens. These are known prerequisites/limitations, not permission to invent a substitute implementation.
 
-The `actions`, `action_attempts`, and `work_item_leases` tables already exist in the Stage 1 schema. Stage 3 must implement their lifecycle and authority semantics; table existence alone does not mean those behaviors are complete.
+Stage 3 Packages A and B provide the internal Action/Attempt lifecycle and execution ownership on top of the existing execution tables plus the additive `execution_leases`/`execution_lease_domains` tables: guarded transitions, atomic Ledger events, workspace/scope conflict rules, monotonic fencing tokens, and stale-worker rejection. The lease suite also covers concurrent disjoint scopes in one workspace, concurrent overlapping scopes, concurrent isolated workspaces, idempotent concurrent acquisition for one run, ambiguous-scope conservatism, and rollback of a lease row when its Ledger event cannot be validated. The legacy `work_item_leases` table is unchanged and unused. Ownership is advisory to cooperating backend code; there is no filesystem or runtime interception, Supervisor or reaper.
 
 Broader tamper hardening, including privilege separation and protection against privileged trigger disabling or `TRUNCATE`, belongs to Stage 10. S2.4 currently provides row-level `UPDATE`/`DELETE` protection only.
 

@@ -806,7 +806,7 @@ def test_fencing_required_is_rejected_without_persisting(
             _submission(project.id), _context(producer, instance)
         )
 
-    assert exc_info.value.code == "fencing_required_unavailable"
+    assert exc_info.value.code == "fencing_authority_required"
     assert _stream_events(pg_session, stream_id) == []
     assert VashRepository(pg_session).get_stream_counter(stream_id) is None
 
@@ -832,7 +832,7 @@ def test_append_guard_rejects_a_forced_fencing_requirement(
     with pytest.raises(RecorderValidationError) as exc_info:
         service.append_event(forced)
 
-    assert exc_info.value.code == "fencing_required_unavailable"
+    assert exc_info.value.code == "fencing_token_required"
     assert _stream_events(pg_session, stream_id) == []
     assert repository.get_stream_counter(stream_id) is None
 
